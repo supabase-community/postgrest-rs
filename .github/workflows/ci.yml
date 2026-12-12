@@ -87,6 +87,12 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      # wiremock 0.6.5 uses let chains (Rust 1.88) and declares no
+      # rust-version, so the resolver cannot skip it. It is a dev-dependency
+      # only: users never build it.
+      - name: Pin dev-dependencies that do not build on the MSRV
+        run: cargo update wiremock --precise 0.6.4
+
       - name: Check
         run: cargo check --all-targets --all-features
 
