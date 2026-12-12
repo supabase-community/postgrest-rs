@@ -395,8 +395,10 @@ impl Builder {
     }
 
     /// Limits the result to rows within the specified range, inclusive, with
-    /// the `offset` and `limit` query parameters. If `high` is below `low`,
-    /// no rows are returned.
+    /// the `offset` and `limit` query parameters.
+    ///
+    /// If `high` is below `low`, this sends `limit=0` and PostgREST rejects
+    /// the request (`416`, `PGRST103`).
     ///
     /// # Example
     ///
@@ -920,7 +922,7 @@ mod tests {
     }
 
     #[test]
-    fn range_with_high_below_low_selects_no_rows() {
+    fn range_with_high_below_low_sends_limit_zero() {
         let builder = table_builder().range(5, 3);
         assert_eq!(query_values(&builder, "offset"), ["5"]);
         assert_eq!(query_values(&builder, "limit"), ["0"]);
