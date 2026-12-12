@@ -12,10 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - reqwest is now 0.13 (was 0.11), and its types are no longer part of the
   main API ([#89](https://github.com/supabase-community/postgrest-rs/issues/89)):
   - `execute_raw()` and `send()` return `postgrest::Response`, with
-    `status() -> u16`, `is_success()`, `header(name)`, `text()`, `bytes()`, `json::<T>()` and
-    `into_reqwest()`.
+    `status() -> u16`, `is_success()`, `header(name)`, `text()`,
+    `bytes() -> Vec<u8>`, `json::<T>()` and `into_reqwest()`. For the other
+    reqwest response methods (`headers()`, `url()`, `bytes()` as `Bytes`, ...),
+    call `into_reqwest()` first.
   - `PostgrestError::Request` holds a `postgrest::RequestError`, with
-    `is_timeout()`, `is_connect()`, `is_builder()` and `as_reqwest()`.
+    `is_timeout()`, `is_connect()`, `is_builder()`, `is_body()` and
+    `as_reqwest()`. `From<reqwest::Error> for PostgrestError` is removed: map
+    a reqwest error yourself instead of using `?`.
   - `ApiError::status` is a `u16`.
   - `Builder::new` is no longer public: start requests with
     `Postgrest::from` and `Postgrest::rpc`.

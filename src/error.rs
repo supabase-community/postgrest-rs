@@ -155,6 +155,12 @@ impl RequestError {
         self.0.is_builder()
     }
 
+    /// Whether the response body could not be read, for example because the
+    /// connection closed.
+    pub fn is_body(&self) -> bool {
+        self.0.is_body() || self.0.is_decode()
+    }
+
     /// The underlying `reqwest` error. An escape hatch: see
     /// [`postgrest::reqwest`](crate::reqwest).
     pub fn as_reqwest(&self) -> &reqwest::Error {
@@ -170,7 +176,7 @@ impl fmt::Display for RequestError {
 
 impl std::error::Error for RequestError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.source()
+        Some(&self.0)
     }
 }
 

@@ -27,8 +27,10 @@ impl Response {
         self.inner.status().is_success()
     }
 
-    /// The value of the `name` header, if the response has it and it is
-    /// visible ASCII. `name` is case-insensitive.
+    /// The first value of the `name` header, if the response has it and it
+    /// is visible ASCII. `name` is case-insensitive. For every value of a
+    /// repeated header, or a value with other bytes, use
+    /// [`Response::into_reqwest`].
     pub fn header(&self, name: &str) -> Option<&str> {
         self.inner.headers().get(name)?.to_str().ok()
     }
