@@ -108,12 +108,14 @@ struct Prefer {
     ignore_duplicates: bool,
     missing: Option<&'static str>,
     count: Option<&'static str>,
+    /// Set by `max_affected`; sent with `handling=strict`.
+    max_affected: Option<u64>,
 }
 
 impl Prefer {
-    /// The header value. A read sends only the count part.
-    fn header_value(&self, is_read: bool) -> Option<HeaderValue> {
-        let write = |part: Option<&'static str>| if is_read { None } else { part };
+    /// The header value. A read sends only the count part, and only a
+    /// request that can `limit` changes sends `max_affected`.
+    fn header_value(&self, is_read: bool, limit: bool) -> Option<HeaderValue> {
         let resolution = self.resolution.map(|r| {
             if self.ignore_duplicates {
                 "ignore-duplicates"
@@ -121,14 +123,21 @@ impl Prefer {
                 r
             }
         });
+        let max_affected = self.max_affected.filter(|_| limit);
+        let max_affected_text = max_affected.map(|n| n.to_string());
         let parts = [
-            ("return", write(self.return_)),
-            ("resolution", write(resolution)),
-            ("missing", write(self.missing)),
+            ("return", self.return_),
+            ("resolution", resolution),
+            ("missing", self.missing),
             ("count", self.count),
+            ("handling", max_affected.map(|_| "strict")),
+            ("max-affected", max_affected_text.as_deref()),
         ];
         let mut value = String::new();
         for (key, part) in parts {
+            if is_read && key != "count" {
+                continue;
+            }
             if let Some(part) = part {
                 if !value.is_empty() {
                     value.push(',');
@@ -1104,6 +1113,29 @@ impl Builder {
         self
     }
 
+    /// Makes an update or delete fail, and change nothing, if it would
+    /// change more than `count` rows (`Prefer: handling=strict,
+    /// max-affected=count`). The error is [`PostgrestError::Api`] with code
+    /// `PGRST124`. Other requests do not send it. PostgREST 13 or later;
+    /// earlier versions ignore it.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .eq("username", "supabot")
+    ///     .delete()
+    ///     .max_affected(1);
+    /// ```
+    pub fn max_affected(mut self, count: u64) -> Self {
+        self.prefer.max_affected = Some(count);
+        self
+    }
+
     /// Sets what an insert, upsert, update or delete returns. The default is
     /// the written rows. With [`Returning::Minimal`], read the result with
     /// `execute::<()>()`.
@@ -1304,7 +1336,10 @@ impl Builder {
             };
             self.headers.insert_user(key, &schema);
         }
-        if let Some(prefer) = self.prefer.header_value(is_read) {
+        if let Some(prefer) = self.prefer.header_value(
+            is_read,
+            matches!(self.method, Method::PATCH | Method::DELETE),
+        ) {
             self.headers.map.insert("Prefer", prefer);
         }
         if is_read && self.maybe_single && self.query_mut("limit").is_none() {
@@ -1905,6 +1940,18 @@ mod tests {
             sent_prefer(upsert(options(table_builder()))).unwrap(),
             expected
         );
+    }
+
+    #[test]
+    fn max_affected_sends_strict_handling_on_writes_only() {
+        let delete = table_builder().max_affected(3).delete();
+        assert_eq!(
+            sent_prefer(delete).unwrap(),
+            "return=representation,handling=strict,max-affected=3"
+        );
+        assert_eq!(sent_prefer(table_builder().max_affected(3)), None);
+        let insert = table_builder().insert_raw("{}").max_affected(3);
+        assert_eq!(sent_prefer(insert).unwrap(), "return=representation");
     }
 
     #[test]
