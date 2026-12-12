@@ -79,8 +79,8 @@ mod filter;
 #[cfg(feature = "serde")]
 mod serde_support;
 
+use builder::Headers;
 pub use builder::{Builder, ExplainOptions, PlanFormat};
-use reqwest::header::HeaderMap;
 use reqwest::Client;
 #[cfg(feature = "serde")]
 pub use serde_support::{ApiError, PostgrestError};
@@ -89,8 +89,7 @@ pub use serde_support::{ApiError, PostgrestError};
 pub struct Postgrest {
     url: String,
     schema: Option<String>,
-    headers: HeaderMap,
-    invalid_header: Option<(String, String)>,
+    headers: Headers,
     client: Client,
 }
 
@@ -111,8 +110,7 @@ impl Postgrest {
         Postgrest {
             url: url.into(),
             schema: None,
-            headers: HeaderMap::new(),
-            invalid_header: None,
+            headers: Headers::default(),
             client: Client::new(),
         }
     }
@@ -159,12 +157,8 @@ impl Postgrest {
         header_name: impl AsRef<str>,
         header_value: impl AsRef<str>,
     ) -> Self {
-        builder::insert_user_header(
-            &mut self.headers,
-            &mut self.invalid_header,
-            header_name.as_ref(),
-            header_value.as_ref(),
-        );
+        self.headers
+            .insert_user(header_name.as_ref(), header_value.as_ref());
         self
     }
 
@@ -205,14 +199,12 @@ impl Postgrest {
     }
 
     fn builder(&self, url: String) -> Builder {
-        let mut builder = Builder::new(
+        Builder::with_headers(
             url,
             self.schema.clone(),
             self.headers.clone(),
             self.client.clone(),
-        );
-        builder.invalid_header = self.invalid_header.clone();
-        builder
+        )
     }
 }
 
@@ -241,6 +233,7 @@ mod tests {
             Postgrest::new(REST_URL)
                 .insert_header("apikey", "super.secret.key")
                 .headers
+                .map
                 .get("apikey")
                 .unwrap(),
             "super.secret.key"
@@ -251,7 +244,7 @@ mod tests {
     fn insert_header_accepts_header_name_constant() {
         let client =
             Postgrest::new(REST_URL).insert_header(reqwest::header::AUTHORIZATION, "Bearer token");
-        assert_eq!(client.headers["authorization"], "Bearer token");
+        assert_eq!(client.headers.map["authorization"], "Bearer token");
     }
 
     #[test]
