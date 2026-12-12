@@ -58,8 +58,8 @@ async fn default_to_null_false_uses_column_defaults() -> Result<(), PostgrestErr
         .from("users")
         .select("username,status")
         .insert(&json!([
-            {"username": "missing-default-1", "status": "OFFLINE"},
-            {"username": "missing-default-2"},
+            {"username": format!("{prefix}1"), "status": "OFFLINE"},
+            {"username": format!("{prefix}2")},
         ]))
         .default_to_null(false)
         .execute()
@@ -73,57 +73,49 @@ async fn default_to_null_false_uses_column_defaults() -> Result<(), PostgrestErr
 }
 
 #[tokio::test]
-async fn missing_columns_are_null_by_default() -> Result<(), PostgrestError> {
-    let prefix = "missing-null-";
+async fn keys_of_later_rows_are_written() -> Result<(), PostgrestError> {
+    let prefix = "later-keys-";
     delete_users(prefix).await?;
-    let users: Vec<User> = Postgrest::new(REST_URL)
+    let mut users: Vec<User> = Postgrest::new(REST_URL)
         .from("users")
         .select("username,status")
         .insert(&json!([
-            {"username": "missing-null-1", "status": "OFFLINE"},
-            {"username": "missing-null-2", "status": null},
+            {"username": format!("{prefix}1")},
+            {"username": format!("{prefix}2"), "status": "OFFLINE"},
         ]))
         .execute()
         .await?;
     delete_users(prefix).await?;
 
-    assert_eq!(users[1].status, None);
+    users.sort_by(|a, b| a.username.cmp(&b.username));
+    let statuses: Vec<_> = users.iter().map(|user| user.status.as_deref()).collect();
+    assert_eq!(statuses, [None, Some("OFFLINE")]);
     Ok(())
 }
 
 #[tokio::test]
-async fn returning_minimal_has_no_body() -> Result<(), Box<dyn std::error::Error>> {
-    let prefix = "minimal-";
-    delete_users(prefix).await?;
-    let resp = Postgrest::new(REST_URL)
-        .from("users")
-        .insert(&json!({"username": "minimal-1"}))
-        .returning(Returning::Minimal)
-        .execute_raw()
-        .await?;
-    delete_users(prefix).await?;
+async fn returning_minimal_or_headers_only_has_no_body() -> Result<(), Box<dyn std::error::Error>> {
+    let prefix = "returning-";
+    let username = format!("{prefix}1");
+    let location = format!("/users?username=eq.{username}");
+    for (returning, expected_location) in [
+        (Returning::Minimal, None),
+        (Returning::HeadersOnly, Some(location.as_str())),
+    ] {
+        delete_users(prefix).await?;
+        let resp = Postgrest::new(REST_URL)
+            .from("users")
+            .insert(&json!({"username": username}))
+            .returning(returning)
+            .execute_raw()
+            .await?;
+        delete_users(prefix).await?;
 
-    assert_eq!(resp.status(), 201);
-    assert_eq!(resp.text().await?, "");
-    Ok(())
-}
-
-#[tokio::test]
-async fn returning_headers_only_sends_the_location() -> Result<(), Box<dyn std::error::Error>> {
-    let prefix = "headers-only-";
-    delete_users(prefix).await?;
-    let resp = Postgrest::new(REST_URL)
-        .from("users")
-        .insert(&json!({"username": "headers-only-1"}))
-        .returning(Returning::HeadersOnly)
-        .execute_raw()
-        .await?;
-    delete_users(prefix).await?;
-
-    assert_eq!(
-        resp.header("location"),
-        Some("/users?username=eq.headers-only-1")
-    );
-    assert_eq!(resp.text().await?, "");
+        assert_eq!(resp.status(), 201);
+        if let Some(expected) = expected_location {
+            assert_eq!(resp.header("location"), Some(expected));
+        }
+        assert_eq!(resp.text().await?, "");
+    }
     Ok(())
 }

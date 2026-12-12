@@ -1,8 +1,16 @@
-use std::{borrow::Cow, fmt, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    sync::Arc,
+};
 
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 
-use crate::{ApiError, PostgrestError, Response};
+use crate::{ApiError, PostgrestError, Response, filter::push_quoted};
 use reqwest::{
     Client, Method, RequestBuilder,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -93,23 +101,15 @@ pub struct Builder {
 struct Prefer {
     return_: Option<&'static str>,
     resolution: Option<&'static str>,
-    /// Set by `ignore_duplicates`, and kept whichever write method comes
-    /// after it.
-    ignore_duplicates: bool,
     missing: Option<&'static str>,
     count: Option<&'static str>,
 }
 
 impl Prefer {
     fn header_value(&self) -> Option<HeaderValue> {
-        let resolution = if self.ignore_duplicates {
-            Some("ignore-duplicates")
-        } else {
-            self.resolution
-        };
         let parts = [
             ("return", self.return_),
-            ("resolution", resolution),
+            ("resolution", self.resolution),
             ("missing", self.missing),
             ("count", self.count),
         ];
@@ -153,19 +153,23 @@ impl Returning {
     }
 }
 
-/// The `columns` query param for a JSON `body` of one row or an array of
-/// rows: every key of every row, quoted. `None` for any other body.
+/// The `columns` query param for a JSON `body` that is an array of rows:
+/// every key of every row, quoted. `None` for any other body.
 fn columns_of(body: &str) -> Option<String> {
-    let rows = match serde_json::from_str(body).ok()? {
-        serde_json::Value::Array(rows) => rows,
-        row => vec![row],
-    };
-    let mut columns = std::collections::BTreeSet::new();
-    for row in &rows {
-        columns.extend(row.as_object()?.keys());
+    let rows: Vec<BTreeMap<String, IgnoredAny>> = serde_json::from_str(body).ok()?;
+    let columns: BTreeSet<&str> = rows
+        .iter()
+        .flat_map(BTreeMap::keys)
+        .map(String::as_str)
+        .collect();
+    let mut value = String::new();
+    for column in columns {
+        if !value.is_empty() {
+            value.push(',');
+        }
+        push_quoted(&mut value, column);
     }
-    let quoted: Vec<String> = columns.iter().map(|c| format!("\"{}\"", c)).collect();
-    (!quoted.is_empty()).then(|| quoted.join(","))
+    (!value.is_empty()).then_some(value)
 }
 
 /// The query param `key` for the main table, or `table.key` for a
@@ -924,7 +928,9 @@ impl Builder {
     where
         T: Serialize + ?Sized,
     {
-        self.mutation(Method::POST, None).json_body(body)
+        self.mutation(Method::POST, None)
+            .json_body(body)
+            .with_columns()
     }
 
     /// Performs an INSERT of the `body`, a JSON string, into the table.
@@ -944,7 +950,9 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.mutation(Method::POST, None).raw_body(body)
+        self.mutation(Method::POST, None)
+            .raw_body(body)
+            .with_columns()
     }
 
     /// Performs an upsert of a serializable `body` into the table: the rows
@@ -970,6 +978,7 @@ impl Builder {
     {
         self.mutation(Method::POST, Some("merge-duplicates"))
             .json_body(body)
+            .with_columns()
     }
 
     /// Performs an upsert of the `body`, a JSON string, into the table. See
@@ -992,6 +1001,7 @@ impl Builder {
     {
         self.mutation(Method::POST, Some("merge-duplicates"))
             .raw_body(body)
+            .with_columns()
     }
 
     /// Makes an upsert skip the rows that conflict with an existing row,
@@ -1010,7 +1020,7 @@ impl Builder {
     ///     .ignore_duplicates();
     /// ```
     pub fn ignore_duplicates(mut self) -> Self {
-        self.prefer.ignore_duplicates = true;
+        self.prefer.resolution = Some("ignore-duplicates");
         self
     }
 
@@ -1018,9 +1028,7 @@ impl Builder {
     /// out get their default value instead of `NULL`
     /// (`Prefer: missing=default`). `true`, the default, sends `NULL`.
     ///
-    /// With `false`, the request also sends the `columns` param, with
-    /// every key of every row in the body, unless you set it with
-    /// [`Builder::columns`]. PostgREST 11 or later.
+    /// PostgREST 11 or later.
     ///
     /// # Example
     ///
@@ -1040,17 +1048,6 @@ impl Builder {
     /// ```
     pub fn default_to_null(mut self, default_to_null: bool) -> Self {
         self.prefer.missing = (!default_to_null).then_some("default");
-        self
-    }
-
-    /// Sets the columns that an insert or upsert writes (the `columns`
-    /// param, such as `"username,status"`). The other keys of the rows are
-    /// ignored.
-    pub fn columns<T>(mut self, columns: T) -> Self
-    where
-        T: AsRef<str>,
-    {
-        self.set_query("columns", columns.as_ref());
         self
     }
 
@@ -1173,12 +1170,29 @@ impl Builder {
 
     /// Sets the method of a write, which returns the written rows unless
     /// [`Builder::returning`] says otherwise.
+    ///
+    /// An upsert keeps an earlier [`Builder::ignore_duplicates`]; any other
+    /// write clears it.
     fn mutation(mut self, method: Method, resolution: Option<&'static str>) -> Self {
         self.method = method;
         self.prefer
             .return_
             .get_or_insert(Returning::Representation.prefer());
-        self.prefer.resolution = resolution;
+        self.prefer.resolution = resolution.map(|r| self.prefer.resolution.unwrap_or(r));
+        self
+    }
+
+    /// Sends the `columns` param for an array of rows, so PostgREST writes
+    /// every key of every row, not only the keys of the first row.
+    fn with_columns(mut self) -> Self {
+        if let Some(columns) = self
+            .body
+            .as_ref()
+            .and_then(|b| b.as_ref().ok())
+            .and_then(|b| columns_of(b))
+        {
+            self.set_query("columns", &columns);
+        }
         self
     }
 
@@ -1240,11 +1254,6 @@ impl Builder {
         }
         if let Some(prefer) = self.prefer.header_value() {
             self.headers.map.insert("Prefer", prefer);
-        }
-        if self.prefer.missing.is_some() && self.query_mut("columns").is_none() {
-            if let Some(columns) = columns_of(&body) {
-                self.queries.push(("columns".to_owned(), columns));
-            }
         }
         if is_read && self.maybe_single && self.query_mut("limit").is_none() {
             // Two rows are enough to tell that there is more than one.
@@ -1670,14 +1679,7 @@ mod tests {
 
     #[test]
     fn maybe_single_reads_at_most_two_rows() {
-        let limit = |builder: Builder| {
-            let request = builder.build().unwrap().build().unwrap();
-            let url = request.url().clone();
-            url.query_pairs()
-                .filter(|(key, _)| key == "limit")
-                .map(|(_, value)| value.into_owned())
-                .collect::<Vec<_>>()
-        };
+        let limit = |builder| sent_query(builder, "limit");
         assert_eq!(limit(table_builder().maybe_single()), ["2"]);
         assert_eq!(limit(table_builder().maybe_single().limit(5)), ["5"]);
         assert!(limit(table_builder().maybe_single().delete()).is_empty());
@@ -1724,6 +1726,18 @@ mod tests {
             builder.headers.map.get("Accept").unwrap(),
             HeaderValue::from_static(OBJECT_JSON)
         );
+    }
+
+    /// The values of the `key` query param of the request that `builder`
+    /// sends.
+    fn sent_query(builder: Builder, key: &str) -> Vec<String> {
+        let request = builder.build().unwrap().build().unwrap();
+        request
+            .url()
+            .query_pairs()
+            .filter(|(k, _)| k == key)
+            .map(|(_, value)| value.into_owned())
+            .collect()
     }
 
     /// The `Prefer` header of the request that `builder` sends.
@@ -1824,23 +1838,37 @@ mod tests {
     }
 
     #[test]
-    fn missing_default_sends_every_column_of_the_body() {
-        let columns = |builder: Builder| {
-            let request = builder.build().unwrap().build().unwrap();
-            request
-                .url()
-                .query_pairs()
-                .filter(|(key, _)| key == "columns")
-                .map(|(_, value)| value.into_owned())
-                .collect::<Vec<_>>()
-        };
-        let rows = r#"[{"b": 1, "a": 2}, {"c": 3}]"#;
-        let insert = || table_builder().insert_raw(rows);
-        assert_eq!(columns(insert().default_to_null(false)), [r#""a","b","c""#]);
-        assert_eq!(columns(insert().default_to_null(false).columns("a")), ["a"]);
-        assert!(columns(insert()).is_empty());
-        let not_rows = table_builder().insert_raw("[1]").default_to_null(false);
-        assert!(columns(not_rows).is_empty());
+    fn array_inserts_send_every_column() {
+        let rows = r#"[{"b": 1, "a": 2}, {"c": 3, "d.e": 4}]"#;
+        let expected = [r#""a","b","c","d.e""#];
+        assert_eq!(
+            sent_query(table_builder().insert_raw(rows), "columns"),
+            expected
+        );
+        assert_eq!(
+            sent_query(table_builder().upsert_raw(rows), "columns"),
+            expected
+        );
+        for body in [r#"{"a": 1}"#, "[1]", "[]", "not json"] {
+            let builder = table_builder().insert_raw(body);
+            assert!(sent_query(builder, "columns").is_empty(), "{body}");
+        }
+    }
+
+    #[test]
+    fn ignore_duplicates_is_kept_by_upsert_only() {
+        let ignore = "return=representation,resolution=ignore-duplicates";
+        let upsert = |b: Builder| b.upsert_raw("{}");
+        assert_eq!(
+            sent_prefer(upsert(table_builder().ignore_duplicates())).unwrap(),
+            ignore
+        );
+        assert_eq!(
+            sent_prefer(upsert(table_builder()).ignore_duplicates()).unwrap(),
+            ignore
+        );
+        let insert_after = upsert(table_builder()).ignore_duplicates().insert_raw("{}");
+        assert_eq!(sent_prefer(insert_after).unwrap(), "return=representation");
     }
 
     #[test]

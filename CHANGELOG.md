@@ -101,8 +101,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#92](https://github.com/supabase-community/postgrest-rs/issues/92)).
 - Write options
   ([#93](https://github.com/supabase-community/postgrest-rs/issues/93)):
-  `ignore_duplicates()` for upserts, `default_to_null(false)` with
-  `columns()` for inserts that leave columns out (PostgREST 11+), and
+  `ignore_duplicates()` for upserts, `default_to_null(false)` for inserts
+  that leave columns out (PostgREST 11+), and
   `returning(Returning::Minimal | HeadersOnly)` for writes that need no
   body. An insert, upsert, update or delete still returns the written rows
   by default.
@@ -111,6 +111,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An insert or upsert of an array of rows sends the `columns` param with
+  every key of every row, so a key that only later rows have is no longer
+  dropped ([#93](https://github.com/supabase-community/postgrest-rs/issues/93)).
 - Chained `order()` calls build one `order`
   parameter instead of duplicates
   ([#73](https://github.com/supabase-community/postgrest-rs/issues/73)).
