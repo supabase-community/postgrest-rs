@@ -210,11 +210,12 @@ impl Postgrest {
 }
 
 /// Appends path `segments` to `base`, percent-encoding each one, so a name
-/// with a space, `?`, `#` or `/` stays one segment. A trailing slash on
-/// `base` does not add an empty segment. If `base` is not a valid URL, the
-/// segments are joined as text, and reqwest reports the error when the
-/// request is sent.
+/// with a space, `?`, `#`, `/` or `%` stays one segment. (URL rules drop the
+/// names `.` and `..`.) Trailing slashes on `base` do not add empty
+/// segments. If `base` is not a valid URL, the segments are joined as text,
+/// and reqwest reports the error when the request is sent.
 fn join_url(base: &str, segments: &[&str]) -> String {
+    let base = base.trim_end_matches('/');
     reqwest::Url::parse(base)
         .ok()
         .and_then(|mut url| {
@@ -224,7 +225,7 @@ fn join_url(base: &str, segments: &[&str]) -> String {
                 .extend(segments);
             Some(url.into())
         })
-        .unwrap_or_else(|| format!("{}/{}", base.trim_end_matches('/'), segments.join("/")))
+        .unwrap_or_else(|| format!("{}/{}", base, segments.join("/")))
 }
 
 #[cfg(test)]
@@ -292,7 +293,11 @@ mod tests {
 
     #[test]
     fn base_url_trailing_slash_does_not_change_urls() {
-        for base in ["http://localhost:3000", "http://localhost:3000/"] {
+        for base in [
+            "http://localhost:3000",
+            "http://localhost:3000/",
+            "http://localhost:3000///",
+        ] {
             let client = Postgrest::new(base);
             assert_eq!(
                 sent_url(client.from("users")),
@@ -310,6 +315,7 @@ mod tests {
         for base in [
             "https://ref.supabase.co/rest/v1",
             "https://ref.supabase.co/rest/v1/",
+            "https://ref.supabase.co/rest/v1//",
         ] {
             assert_eq!(
                 sent_url(Postgrest::new(base).from("users")),
