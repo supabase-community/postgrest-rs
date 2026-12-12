@@ -93,14 +93,24 @@ pub struct Builder {
 struct Prefer {
     return_: Option<&'static str>,
     resolution: Option<&'static str>,
+    /// Set by `ignore_duplicates`, and kept whichever write method comes
+    /// after it.
+    ignore_duplicates: bool,
+    missing: Option<&'static str>,
     count: Option<&'static str>,
 }
 
 impl Prefer {
     fn header_value(&self) -> Option<HeaderValue> {
+        let resolution = if self.ignore_duplicates {
+            Some("ignore-duplicates")
+        } else {
+            self.resolution
+        };
         let parts = [
             ("return", self.return_),
-            ("resolution", self.resolution),
+            ("resolution", resolution),
+            ("missing", self.missing),
             ("count", self.count),
         ];
         let mut value = String::new();
@@ -117,6 +127,45 @@ impl Prefer {
         (!value.is_empty())
             .then(|| HeaderValue::from_str(&value).expect("Prefer parts are ASCII constants"))
     }
+}
+
+/// What an insert, upsert, update or delete returns. See
+/// [`Builder::returning`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Returning {
+    /// The written rows (`Prefer: return=representation`), the default.
+    Representation,
+    /// No body (`Prefer: return=minimal`).
+    Minimal,
+    /// No body, but the `Location` header of an inserted row
+    /// (`Prefer: return=headers-only`).
+    HeadersOnly,
+}
+
+impl Returning {
+    fn prefer(self) -> &'static str {
+        match self {
+            Returning::Representation => "representation",
+            Returning::Minimal => "minimal",
+            Returning::HeadersOnly => "headers-only",
+        }
+    }
+}
+
+/// The `columns` query param for a JSON `body` of one row or an array of
+/// rows: every key of every row, quoted. `None` for any other body.
+fn columns_of(body: &str) -> Option<String> {
+    let rows = match serde_json::from_str(body).ok()? {
+        serde_json::Value::Array(rows) => rows,
+        row => vec![row],
+    };
+    let mut columns = std::collections::BTreeSet::new();
+    for row in &rows {
+        columns.extend(row.as_object()?.keys());
+    }
+    let quoted: Vec<String> = columns.iter().map(|c| format!("\"{}\"", c)).collect();
+    (!quoted.is_empty()).then(|| quoted.join(","))
 }
 
 /// The query param `key` for the main table, or `table.key` for a
@@ -901,10 +950,8 @@ impl Builder {
     /// Performs an upsert of a serializable `body` into the table: the rows
     /// that conflict with an existing row update it. See [`Builder::insert`].
     ///
-    /// # Note
-    ///
-    /// This merges duplicates by default. Ignoring duplicates is possible via
-    /// PostgREST, but is currently unsupported.
+    /// A conflicting row is updated. To keep the existing row instead, add
+    /// [`Builder::ignore_duplicates`].
     ///
     /// # Example
     ///
@@ -945,6 +992,92 @@ impl Builder {
     {
         self.mutation(Method::POST, Some("merge-duplicates"))
             .raw_body(body)
+    }
+
+    /// Makes an upsert skip the rows that conflict with an existing row,
+    /// instead of updating it (`Prefer: resolution=ignore-duplicates`).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .upsert(&json!([{ "username": "soedirgo", "status": "ONLINE" }]))
+    ///     .ignore_duplicates();
+    /// ```
+    pub fn ignore_duplicates(mut self) -> Self {
+        self.prefer.ignore_duplicates = true;
+        self
+    }
+
+    /// With `false`, the columns that a row of an insert or upsert leaves
+    /// out get their default value instead of `NULL`
+    /// (`Prefer: missing=default`). `true`, the default, sends `NULL`.
+    ///
+    /// With `false`, the request also sends the `columns` param, with
+    /// every key of every row in the body, unless you set it with
+    /// [`Builder::columns`]. PostgREST 11 or later.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// // The second user gets the default status.
+    /// client
+    ///     .from("users")
+    ///     .insert(&json!([
+    ///         { "username": "soedirgo", "status": "OFFLINE" },
+    ///         { "username": "jose" },
+    ///     ]))
+    ///     .default_to_null(false);
+    /// ```
+    pub fn default_to_null(mut self, default_to_null: bool) -> Self {
+        self.prefer.missing = (!default_to_null).then_some("default");
+        self
+    }
+
+    /// Sets the columns that an insert or upsert writes (the `columns`
+    /// param, such as `"username,status"`). The other keys of the rows are
+    /// ignored.
+    pub fn columns<T>(mut self, columns: T) -> Self
+    where
+        T: AsRef<str>,
+    {
+        self.set_query("columns", columns.as_ref());
+        self
+    }
+
+    /// Sets what an insert, upsert, update or delete returns. The default is
+    /// the written rows. With [`Returning::Minimal`], read the result with
+    /// `execute::<()>()`.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::{Postgrest, Returning};
+    /// use serde_json::json;
+    ///
+    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .insert(&json!({ "username": "soedirgo" }))
+    ///     .returning(Returning::Minimal)
+    ///     .execute::<()>()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn returning(mut self, returning: Returning) -> Self {
+        self.prefer.return_ = Some(returning.prefer());
+        self
     }
 
     /// Resolve upsert conflicts on unique columns other than the primary key.
@@ -1038,10 +1171,13 @@ impl Builder {
         self.mutation(Method::DELETE, None)
     }
 
-    /// Sets the method of a write, which returns the written rows.
+    /// Sets the method of a write, which returns the written rows unless
+    /// [`Builder::returning`] says otherwise.
     fn mutation(mut self, method: Method, resolution: Option<&'static str>) -> Self {
         self.method = method;
-        self.prefer.return_ = Some("representation");
+        self.prefer
+            .return_
+            .get_or_insert(Returning::Representation.prefer());
         self.prefer.resolution = resolution;
         self
     }
@@ -1104,6 +1240,11 @@ impl Builder {
         }
         if let Some(prefer) = self.prefer.header_value() {
             self.headers.map.insert("Prefer", prefer);
+        }
+        if self.prefer.missing.is_some() && self.query_mut("columns").is_none() {
+            if let Some(columns) = columns_of(&body) {
+                self.queries.push(("columns".to_owned(), columns));
+            }
         }
         if is_read && self.maybe_single && self.query_mut("limit").is_none() {
             // Two rows are enough to tell that there is more than one.
@@ -1638,6 +1779,68 @@ mod tests {
                 assert_eq!(count_then_write.as_deref(), Some(&*expected));
             }
         }
+    }
+
+    #[test]
+    fn write_options_apply_before_or_after_the_write() {
+        type Step = fn(Builder) -> Builder;
+        let options: Step = |b| {
+            b.ignore_duplicates()
+                .default_to_null(false)
+                .returning(Returning::Minimal)
+        };
+        let upsert: Step = |b| b.upsert_raw(r#"[{"a": 1}, {"b": 2}]"#);
+        let expected = "return=minimal,resolution=ignore-duplicates,missing=default";
+        assert_eq!(
+            sent_prefer(options(upsert(table_builder()))).unwrap(),
+            expected
+        );
+        assert_eq!(
+            sent_prefer(upsert(options(table_builder()))).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn returning_sets_the_return_part() {
+        let cases = [
+            (Returning::Representation, "return=representation"),
+            (Returning::Minimal, "return=minimal"),
+            (Returning::HeadersOnly, "return=headers-only"),
+        ];
+        for (returning, expected) in cases {
+            let builder = table_builder().delete().returning(returning);
+            assert_eq!(sent_prefer(builder).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn default_to_null_true_sends_no_missing_part() {
+        let builder = table_builder()
+            .default_to_null(false)
+            .default_to_null(true)
+            .insert_raw("{}");
+        assert_eq!(sent_prefer(builder).unwrap(), "return=representation");
+    }
+
+    #[test]
+    fn missing_default_sends_every_column_of_the_body() {
+        let columns = |builder: Builder| {
+            let request = builder.build().unwrap().build().unwrap();
+            request
+                .url()
+                .query_pairs()
+                .filter(|(key, _)| key == "columns")
+                .map(|(_, value)| value.into_owned())
+                .collect::<Vec<_>>()
+        };
+        let rows = r#"[{"b": 1, "a": 2}, {"c": 3}]"#;
+        let insert = || table_builder().insert_raw(rows);
+        assert_eq!(columns(insert().default_to_null(false)), [r#""a","b","c""#]);
+        assert_eq!(columns(insert().default_to_null(false).columns("a")), ["a"]);
+        assert!(columns(insert()).is_empty());
+        let not_rows = table_builder().insert_raw("[1]").default_to_null(false);
+        assert!(columns(not_rows).is_empty());
     }
 
     #[test]

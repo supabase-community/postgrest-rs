@@ -99,6 +99,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `maybe_single()`: like `single()`, but no row is `None` when you
   `execute::<Option<T>>()`
   ([#92](https://github.com/supabase-community/postgrest-rs/issues/92)).
+- Write options
+  ([#93](https://github.com/supabase-community/postgrest-rs/issues/93)):
+  `ignore_duplicates()` for upserts, `default_to_null(false)` with
+  `columns()` for inserts that leave columns out (PostgREST 11+), and
+  `returning(Returning::Minimal | HeadersOnly)` for writes that need no
+  body. An insert, upsert, update or delete still returns the written rows
+  by default.
 - `referenced_range(table, low, high)` pages the rows of an embedded table
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)).
 

@@ -18,3 +18,20 @@ pub fn api_error<T: Debug>(result: Result<T, PostgrestError>) -> ApiError {
         other => panic!("expected a PostgREST error, got {other:?}"),
     }
 }
+
+/// The major version of the PostgREST under test, from its `Server` header
+/// (`postgrest/14.18`).
+pub async fn postgrest_major() -> u32 {
+    let resp = postgrest::Postgrest::new(REST_URL)
+        .from("channels")
+        .send()
+        .await
+        .expect("PostgREST is reachable");
+    let server = resp.header("server").expect("PostgREST sends Server");
+    let version = server.strip_prefix("postgrest/").expect("postgrest/X.Y");
+    version
+        .split('.')
+        .next()
+        .and_then(|major| major.parse().ok())
+        .expect("a numeric major version")
+}
