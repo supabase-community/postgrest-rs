@@ -290,29 +290,18 @@ impl Builder {
             nulls_first_string = "nullsfirst";
         }
 
-        let existing_order = self.queries.iter().find(|(k, _)| k == &key);
-        match existing_order {
-            Some((_, v)) => {
-                let new_order = format!(
-                    "{},{}.{}.{}",
-                    v,
-                    columns.into(),
-                    ascending_string,
-                    nulls_first_string
-                );
-                self.queries.push((key, new_order));
+        let term = format!(
+            "{}.{}.{}",
+            columns.into(),
+            ascending_string,
+            nulls_first_string
+        );
+        match self.queries.iter_mut().find(|(k, _)| k == &key) {
+            Some((_, existing)) => {
+                existing.push(',');
+                existing.push_str(&term);
             }
-            None => {
-                self.queries.push((
-                    key,
-                    format!(
-                        "{}.{}.{}",
-                        columns.into(),
-                        ascending_string,
-                        nulls_first_string
-                    ),
-                ));
-            }
+            None => self.queries.push((key, term)),
         }
         self
     }
@@ -801,6 +790,39 @@ mod tests {
         assert!(builder
             .queries
             .contains(&("cities.order".to_string(), "name.asc.nullslast".to_string())));
+    }
+
+    fn query_values<'a>(builder: &'a Builder, key: &str) -> Vec<&'a str> {
+        builder
+            .queries
+            .iter()
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn chained_order_with_options_merges_into_one_param() {
+        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+            .order_with_options("name", None::<String>, true, false)
+            .order_with_options("age", None::<String>, false, true);
+        assert_eq!(
+            query_values(&builder, "order"),
+            ["name.asc.nullslast,age.desc.nullsfirst"]
+        );
+    }
+
+    #[test]
+    fn chained_foreign_order_with_options_merges_into_one_param() {
+        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+            .order_with_options("name", Some("cities"), true, false)
+            .order_with_options("id", Some("cities"), false, false)
+            .order_with_options("code", None::<String>, true, true);
+        assert_eq!(
+            query_values(&builder, "cities.order"),
+            ["name.asc.nullslast,id.desc.nullslast"]
+        );
+        assert_eq!(query_values(&builder, "order"), ["code.asc.nullsfirst"]);
     }
 
     #[test]
