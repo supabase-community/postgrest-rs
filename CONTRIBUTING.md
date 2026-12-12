@@ -25,15 +25,15 @@ CI runs the integration tests on several PostgREST versions (see the
 `postgrest` matrix in `.github/workflows/ci.yml`). To try another one locally:
 
 ```sh
-docker compose -f tests/db/docker-compose.yml down -v
-POSTGREST_VERSION=v10.1.2 docker compose -f tests/db/docker-compose.yml up -d
+POSTGREST_VERSION=v10.1.2 docker compose -f tests/db/docker-compose.yml up -d rest
 ```
 
 The schema and the test data are in `tests/db/*.sql`.
 
 ## Before you open a PR
 
-CI runs these. They should pass locally too:
+These come from the `lint` job in `.github/workflows/ci.yml`, the source of
+truth. They should pass locally too:
 
 ```sh
 cargo fmt --all -- --check
@@ -54,13 +54,14 @@ it sends.
 
 We use [Conventional Commits](https://www.conventionalcommits.org/). The
 release tooling ([release-plz](https://release-plz.dev)) reads them to pick the
-next version and to write `CHANGELOG.md`:
+next version, and groups them in the changelog as set in `release-plz.toml`:
 
-- `feat: ...` a new feature (minor release). Raising the MSRV is a `feat`.
+- `feat: ...` a new feature (minor release). Raising the MSRV is a `feat`, see
+  the [MSRV policy](README.md#minimum-supported-rust-version).
 - `fix: ...` a bug fix (patch release).
-- `docs:`, `test:`, `ci:`, `refactor:`, `chore:` no release on their own, and
-  they do not appear in the changelog.
 - A breaking change gets a `!` (`feat!: ...`) or a `BREAKING CHANGE:` footer.
+- `test:`, `ci:`, `refactor:` and `chore:` commits do not show up in the
+  changelog.
 
 ## Branches
 
@@ -69,7 +70,4 @@ the README.
 
 ## License
 
-Unless you explicitly state otherwise, any contribution intentionally submitted
-for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
-dual licensed as in the [README](README.md#license), without any additional
-terms or conditions.
+Contributions are dual licensed as described in the [README](README.md#license).
