@@ -382,14 +382,27 @@ mod typed {
     async fn json_bodies_are_serialized() {
         let user = NewUser { name: "ann" };
         type Make = fn(Builder, &NewUser) -> Result<Builder, serde_json::Error>;
-        let cases: [(&str, Make); 3] = [
-            ("POST", Builder::insert_json::<NewUser>),
-            ("POST", Builder::upsert_json::<NewUser>),
-            ("PATCH", Builder::update_json::<NewUser>),
+        let cases: [(&str, &str, Make); 3] = [
+            (
+                "POST",
+                "return=representation",
+                Builder::insert_json::<NewUser>,
+            ),
+            (
+                "POST",
+                "return=representation,resolution=merge-duplicates",
+                Builder::upsert_json::<NewUser>,
+            ),
+            (
+                "PATCH",
+                "return=representation",
+                Builder::update_json::<NewUser>,
+            ),
         ];
-        for (method, make) in cases {
+        for (method, prefer, make) in cases {
             let request = sent(|client| make(client.from("users"), &user).unwrap()).await;
             assert_eq!(request.method.as_str(), method);
+            assert_eq!(header(&request, "prefer"), Some(prefer));
             assert_eq!(header(&request, "content-type"), Some("application/json"));
             assert_eq!(body(&request), r#"{"name":"ann"}"#);
         }
