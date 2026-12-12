@@ -8,6 +8,9 @@ use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 
+/// The `Accept` type for one JSON object instead of an array.
+const OBJECT_JSON: &str = "application/vnd.pgrst.object+json";
+
 /// Request headers, plus the headers given with an invalid name or value.
 /// An invalid header becomes a request error in [`Headers::apply`] instead
 /// of a panic. As in a `HeaderMap`, the last value for a name wins, so a
@@ -77,6 +80,8 @@ pub struct Builder {
     /// The JSON body, or the error from serializing a typed body, which
     /// `build` returns.
     body: Option<Result<String, Arc<serde_json::Error>>>,
+    /// Set by `maybe_single`: `execute` reads "no row" as JSON `null`.
+    maybe_single: bool,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
@@ -309,6 +314,7 @@ impl Builder {
             headers,
             prefer: Prefer::default(),
             body: None,
+            maybe_single: false,
             client,
         };
         builder
@@ -690,10 +696,62 @@ impl Builder {
     ///     .single();
     /// ```
     pub fn single(mut self) -> Self {
-        self.headers.map.insert(
-            "Accept",
-            HeaderValue::from_static("application/vnd.pgrst.object+json"),
-        );
+        self.set_accept(HeaderValue::from_static(OBJECT_JSON));
+        self
+    }
+
+    /// Whether the request only reads (`GET` or `HEAD`).
+    fn is_read(&self) -> bool {
+        matches!(self.method, Method::GET | Method::HEAD)
+    }
+
+    /// Sets the response format. Every format method goes through here, so
+    /// a later one replaces [`Builder::maybe_single`].
+    fn set_accept(&mut self, value: HeaderValue) {
+        self.headers.map.insert("Accept", value);
+        self.maybe_single = false;
+    }
+
+    /// Retrieves at most one row: like [`Builder::single`], but with no row
+    /// [`Builder::execute`] returns JSON `null` instead of an error. Read it
+    /// as an `Option`.
+    ///
+    /// More than one row is still [`PostgrestError::Api`] (`406`,
+    /// `PGRST116`).
+    ///
+    /// A read asks for the usual JSON array, with `limit=2` unless you set a
+    /// limit, and counts its rows; [`Builder::execute_raw`] and
+    /// [`Builder::send`] return that array.
+    /// An insert, update or delete asks PostgREST for one object, as
+    /// [`Builder::single`] does, so PostgREST rolls back a change to more
+    /// than one row.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde::Deserialize;
+    ///
+    /// #[derive(Deserialize)]
+    /// struct User {
+    ///     username: String,
+    /// }
+    ///
+    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let user: Option<User> = client
+    ///     .from("users")
+    ///     .select("username")
+    ///     .eq("username", "supabot")
+    ///     .maybe_single()
+    ///     .execute()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn maybe_single(mut self) -> Self {
+        self.set_accept(HeaderValue::from_static("application/json"));
+        self.maybe_single = true;
         self
     }
 
@@ -711,9 +769,7 @@ impl Builder {
     ///     .csv();
     /// ```
     pub fn csv(mut self) -> Self {
-        self.headers
-            .map
-            .insert("Accept", HeaderValue::from_static("text/csv"));
+        self.set_accept(HeaderValue::from_static("text/csv"));
         self
     }
 
@@ -737,9 +793,7 @@ impl Builder {
     ///     .geojson();
     /// ```
     pub fn geojson(mut self) -> Self {
-        self.headers
-            .map
-            .insert("Accept", HeaderValue::from_static("application/geo+json"));
+        self.set_accept(HeaderValue::from_static("application/geo+json"));
         self
     }
 
@@ -792,7 +846,7 @@ impl Builder {
     pub fn explain_with_options(mut self, options: ExplainOptions) -> Self {
         let value = HeaderValue::from_str(&options.to_accept_header())
             .expect("explain Accept header is always valid ASCII");
-        self.headers.map.insert("Accept", value);
+        self.set_accept(value);
         self
     }
 
@@ -1033,29 +1087,39 @@ impl Builder {
     /// set a per-request timeout: see [`postgrest::reqwest`](crate::reqwest). Returns
     /// [`PostgrestError::Serialize`] if a typed body cannot be serialized.
     pub fn build(mut self) -> Result<RequestBuilder, PostgrestError> {
+        let is_read = self.is_read();
         let body = self
             .body
+            .take()
             .transpose()
             .map_err(PostgrestError::Serialize)?
             .unwrap_or_default();
-        if let Some(schema) = self.schema {
-            let key = match self.method {
-                Method::GET | Method::HEAD => "Accept-Profile",
-                _ => "Content-Profile",
+        if let Some(schema) = self.schema.take() {
+            let key = if is_read {
+                "Accept-Profile"
+            } else {
+                "Content-Profile"
             };
             self.headers.insert_user(key, &schema);
         }
         if let Some(prefer) = self.prefer.header_value() {
             self.headers.map.insert("Prefer", prefer);
         }
-        match self.method {
-            Method::GET | Method::HEAD => {}
-            _ => {
+        if is_read && self.maybe_single && self.query_mut("limit").is_none() {
+            // Two rows are enough to tell that there is more than one.
+            self.queries.push(("limit".to_owned(), "2".to_owned()));
+        }
+        if !is_read {
+            self.headers
+                .map
+                .insert("Content-Type", HeaderValue::from_static("application/json"));
+            if self.maybe_single {
+                // Lets PostgREST roll back a change to more than one row.
                 self.headers
                     .map
-                    .insert("Content-Type", HeaderValue::from_static("application/json"));
+                    .insert("Accept", HeaderValue::from_static(OBJECT_JSON));
             }
-        };
+        }
         let request = self
             .client
             .request(self.method, self.url)
@@ -1104,7 +1168,17 @@ impl Builder {
     where
         T: DeserializeOwned,
     {
-        self.execute_raw().await?.json().await
+        if !self.maybe_single {
+            return self.execute_raw().await?.json().await;
+        }
+        if self.is_read() {
+            return at_most_one(&self.execute_raw().await?.bytes().await?);
+        }
+        match self.execute_raw().await {
+            Ok(resp) => resp.json().await,
+            Err(PostgrestError::Api(error)) if is_no_row(&error) => null(),
+            Err(error) => Err(error),
+        }
     }
 
     /// Executes the PostgREST request and returns the response, for a body
@@ -1150,6 +1224,47 @@ impl Builder {
     pub async fn send(self) -> Result<Response, PostgrestError> {
         let resp = self.build()?.send().await;
         resp.map(Response::new).map_err(PostgrestError::request)
+    }
+}
+
+/// Whether `error` is PostgREST's answer to a single-object request that
+/// matched no row. Its details read "The result contains 0 rows" (v10:
+/// "Results contain 0 rows, ...").
+fn is_no_row(error: &ApiError) -> bool {
+    error.status == 406
+        && error.code.as_deref() == Some("PGRST116")
+        && error
+            .details
+            .as_deref()
+            .is_some_and(|details| details.contains(" 0 rows"))
+}
+
+/// JSON `null` as `T`.
+fn null<T: DeserializeOwned>() -> Result<T, PostgrestError> {
+    serde_json::from_slice(b"null").map_err(PostgrestError::Deserialize)
+}
+
+/// The one row of a [`Builder::maybe_single`] read, or `null` for none.
+/// More than one row is the error PostgREST gives for a single object.
+fn at_most_one<T: DeserializeOwned>(body: &[u8]) -> Result<T, PostgrestError> {
+    if body.is_empty() {
+        return null();
+    }
+    let mut rows: Vec<T> = serde_json::from_slice(body).map_err(PostgrestError::Deserialize)?;
+    match rows.len() {
+        0 => null(),
+        1 => Ok(rows.remove(0)),
+        _ => {
+            let body = serde_json::json!({
+                "code": "PGRST116",
+                "message": "Cannot coerce the result to a single JSON object",
+                "details": "The result contains more than one row",
+            });
+            Err(PostgrestError::Api(Box::new(ApiError::new(
+                406,
+                body.to_string(),
+            ))))
+        }
     }
 }
 
@@ -1389,12 +1504,84 @@ mod tests {
         }
     }
 
+    fn sent_accept(builder: Builder) -> String {
+        let request = builder.build().unwrap().build().unwrap();
+        request.headers()["accept"].to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn maybe_single_reads_an_array_and_changes_one_object() {
+        assert_eq!(
+            sent_accept(table_builder().single().maybe_single()),
+            "application/json"
+        );
+        assert_eq!(
+            sent_accept(table_builder().maybe_single().delete()),
+            OBJECT_JSON
+        );
+    }
+
+    #[test]
+    fn a_later_format_replaces_maybe_single() {
+        assert!(!table_builder().maybe_single().single().maybe_single);
+        assert!(!table_builder().maybe_single().csv().maybe_single);
+    }
+
+    #[test]
+    fn maybe_single_reads_at_most_two_rows() {
+        let limit = |builder: Builder| {
+            let request = builder.build().unwrap().build().unwrap();
+            let url = request.url().clone();
+            url.query_pairs()
+                .filter(|(key, _)| key == "limit")
+                .map(|(_, value)| value.into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(limit(table_builder().maybe_single()), ["2"]);
+        assert_eq!(limit(table_builder().maybe_single().limit(5)), ["5"]);
+        assert!(limit(table_builder().maybe_single().delete()).is_empty());
+    }
+
+    #[test]
+    fn at_most_one_row() {
+        use serde_json::Value;
+
+        assert_eq!(at_most_one::<Option<Value>>(b"").unwrap(), None);
+        assert_eq!(at_most_one::<Option<Value>>(b"[]").unwrap(), None);
+        assert_eq!(
+            at_most_one::<Option<Value>>(br#"[{"id": 1}]"#).unwrap(),
+            Some(serde_json::json!({"id": 1}))
+        );
+        let error = at_most_one::<Option<Value>>(br#"[{"id": 1}, {"id": 2}]"#).unwrap_err();
+        let error = error.api().unwrap();
+        assert_eq!(error.status, 406);
+        assert_eq!(error.code.as_deref(), Some("PGRST116"));
+    }
+
+    #[test]
+    fn is_no_row_reads_the_row_count_in_details() {
+        let error = |status, details: &str| {
+            ApiError::new(
+                status,
+                serde_json::json!({"code": "PGRST116", "details": details}).to_string(),
+            )
+        };
+        assert!(is_no_row(&error(406, "The result contains 0 rows")));
+        assert!(is_no_row(&error(
+            406,
+            "Results contain 0 rows, application/vnd.pgrst.object+json requires 1 row"
+        )));
+        assert!(!is_no_row(&error(406, "The result contains 10 rows")));
+        assert!(!is_no_row(&error(406, "The result contains 2 rows")));
+        assert!(!is_no_row(&error(500, "The result contains 0 rows")));
+    }
+
     #[test]
     fn single_assert_accept_header() {
         let builder = table_builder().single();
         assert_eq!(
             builder.headers.map.get("Accept").unwrap(),
-            HeaderValue::from_static("application/vnd.pgrst.object+json")
+            HeaderValue::from_static(OBJECT_JSON)
         );
     }
 

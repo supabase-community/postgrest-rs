@@ -96,6 +96,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for timeouts, proxies, TLS roots or a shared connection pool
   ([#86](https://github.com/supabase-community/postgrest-rs/issues/86)).
   `postgrest::reqwest` re-exports the reqwest version the crate uses.
+- `maybe_single()`: like `single()`, but no row is `None` when you
+  `execute::<Option<T>>()`
+  ([#92](https://github.com/supabase-community/postgrest-rs/issues/92)).
 - `referenced_range(table, low, high)` pages the rows of an embedded table
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)).
 
