@@ -28,6 +28,37 @@ jobs:
       - name: Run clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
 
+      - name: Build docs
+        run: cargo doc --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+      # clippy above already builds with --all-features.
+      - name: Check with no default features
+        run: cargo check --no-default-features
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Advisories, licenses, bans and sources, as set in deny.toml.
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
+  semver:
+    name: Semver
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Compares the public API with the last version on crates.io, and fails
+      # if the change needs a bigger version bump than the one in Cargo.toml.
+      - uses: obi1kenobi/cargo-semver-checks-action@v2
+        with:
+          feature-group: all-features
+
   msrv:
     name: MSRV
     runs-on: ubuntu-latest

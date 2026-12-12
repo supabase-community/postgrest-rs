@@ -1,0 +1,40 @@
+# cargo-deny configuration: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = true
+
+[advisories]
+# Fail on any advisory for a crate in the dependency tree, including
+# unmaintained and yanked crates.
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+    # `json` is unmaintained. It is only a dev-dependency, and #83 replaces it
+    # with serde_json. Remove this entry then.
+    { id = "RUSTSEC-2022-0081", reason = "dev-dependency, removed in #83" },
+]
+
+[licenses]
+# Permissive licenses only.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
