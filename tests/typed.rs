@@ -65,7 +65,7 @@ async fn execute_returns_api_error() {
         .await;
 
     let error = api_error(result);
-    assert_eq!(error.status.as_u16(), 406);
+    assert_eq!(error.status, 406);
     assert_eq!(error.code.as_deref(), Some("PGRST116"));
     assert!(error.message.is_some());
 }

@@ -2,9 +2,9 @@ use std::{fmt, sync::Arc};
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{ApiError, PostgrestError};
+use crate::{ApiError, PostgrestError, Response};
 use reqwest::{
-    Client, Method, RequestBuilder, Response,
+    Client, Method, RequestBuilder,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 
@@ -116,6 +116,7 @@ impl Prefer {
 
 /// Output format of an execution plan. See [`Builder::explain_with_options`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PlanFormat {
     /// `application/vnd.pgrst.plan+json`
     #[default]
@@ -126,7 +127,19 @@ pub enum PlanFormat {
 
 /// Options for [`Builder::explain_with_options`]. They map to the
 /// PostgreSQL `EXPLAIN` options that PostgREST supports.
+///
+/// Start from `ExplainOptions::default()` and set options with the methods
+/// of the same names:
+///
+/// ```
+/// use postgrest::{ExplainOptions, PlanFormat};
+///
+/// let options = ExplainOptions::default()
+///     .format(PlanFormat::Text)
+///     .analyze(true);
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExplainOptions {
     /// Output format of the plan. Defaults to JSON.
     pub format: PlanFormat,
@@ -150,6 +163,48 @@ pub struct ExplainOptions {
 }
 
 impl ExplainOptions {
+    /// Sets [`ExplainOptions::format`].
+    pub fn format(mut self, format: PlanFormat) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// Sets [`ExplainOptions::analyze`].
+    pub fn analyze(mut self, analyze: bool) -> Self {
+        self.analyze = analyze;
+        self
+    }
+
+    /// Sets [`ExplainOptions::verbose`].
+    pub fn verbose(mut self, verbose: bool) -> Self {
+        self.verbose = verbose;
+        self
+    }
+
+    /// Sets [`ExplainOptions::settings`].
+    pub fn settings(mut self, settings: bool) -> Self {
+        self.settings = settings;
+        self
+    }
+
+    /// Sets [`ExplainOptions::buffers`].
+    pub fn buffers(mut self, buffers: bool) -> Self {
+        self.buffers = buffers;
+        self
+    }
+
+    /// Sets [`ExplainOptions::wal`].
+    pub fn wal(mut self, wal: bool) -> Self {
+        self.wal = wal;
+        self
+    }
+
+    /// Sets [`ExplainOptions::for_media_type`].
+    pub fn for_media_type(mut self, media_type: impl Into<String>) -> Self {
+        self.for_media_type = Some(media_type.into());
+        self
+    }
+
     fn to_accept_header(&self) -> String {
         let format = match self.format {
             PlanFormat::Json => "json",
@@ -183,7 +238,8 @@ impl ExplainOptions {
 
 impl Builder {
     /// Creates a new `Builder` with the specified `schema`.
-    pub fn new<T>(url: T, schema: Option<String>, headers: HeaderMap, client: Client) -> Self
+    #[cfg(test)]
+    pub(crate) fn new<T>(url: T, schema: Option<String>, headers: HeaderMap, client: Client) -> Self
     where
         T: Into<String>,
     {
@@ -662,12 +718,12 @@ impl Builder {
     /// client
     ///     .from("users")
     ///     .select("*")
-    ///     .explain_with_options(ExplainOptions {
-    ///         format: PlanFormat::Text,
-    ///         analyze: true,
-    ///         verbose: true,
-    ///         ..Default::default()
-    ///     });
+    ///     .explain_with_options(
+    ///         ExplainOptions::default()
+    ///             .format(PlanFormat::Text)
+    ///             .analyze(true)
+    ///             .verbose(true),
+    ///     );
     /// ```
     pub fn explain_with_options(mut self, options: ExplainOptions) -> Self {
         let value = HeaderValue::from_str(&options.to_accept_header())
@@ -910,7 +966,9 @@ impl Builder {
     /// Builds the PostgREST request.
     ///
     /// This is an escape hatch to the underlying `reqwest` request, for
-    /// example to set a per-request timeout. Returns
+    /// example to set a per-request timeout. Its type is from the reqwest
+    /// version that [`postgrest::reqwest`](crate::reqwest) re-exports, which
+    /// can change in a minor release of this crate. Returns
     /// [`PostgrestError::Serialize`] if a typed body cannot be serialized.
     pub fn build(mut self) -> Result<RequestBuilder, PostgrestError> {
         let body = self
@@ -984,9 +1042,7 @@ impl Builder {
     where
         T: DeserializeOwned,
     {
-        let bytes = self.execute_raw().await?.bytes().await?;
-        let json: &[u8] = if bytes.is_empty() { b"null" } else { &bytes };
-        serde_json::from_slice(json).map_err(PostgrestError::Deserialize)
+        self.execute_raw().await?.json().await
     }
 
     /// Executes the PostgREST request and returns the response, for a body
@@ -1017,7 +1073,7 @@ impl Builder {
     pub async fn execute_raw(self) -> Result<Response, PostgrestError> {
         let resp = self.send().await?;
         let status = resp.status();
-        if status.is_success() {
+        if (200..300).contains(&status) {
             return Ok(resp);
         }
         // Keep the status even if the error body cannot be read.
@@ -1030,7 +1086,8 @@ impl Builder {
     /// or [`Builder::execute_raw`] to get PostgREST errors as
     /// [`PostgrestError::Api`].
     pub async fn send(self) -> Result<Response, PostgrestError> {
-        Ok(self.build()?.send().await?)
+        let resp = self.build()?.send().await;
+        resp.map(Response::new).map_err(PostgrestError::request)
     }
 }
 
