@@ -23,6 +23,8 @@ allow = [
     "MIT",
     "Unicode-3.0",
 ]
+# Stricter than the default 0.8 for matching license texts.
+confidence-threshold = 0.9
 
 [bans]
 wildcards = "deny"
