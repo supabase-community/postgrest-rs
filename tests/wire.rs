@@ -3,6 +3,8 @@
 //!
 //! The integration tests in `client.rs` need a running PostgREST; these do not.
 
+use std::time::Duration;
+
 use postgrest::{Builder, ExplainOptions, PlanFormat, Postgrest};
 use reqwest::{Client, header::HeaderMap};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::any};
@@ -17,9 +19,14 @@ async fn server() -> MockServer {
 
 /// Starts a mock server that answers every request with `200 <body>`.
 async fn server_with_body(body: &str) -> MockServer {
+    server_responding(ResponseTemplate::new(200).set_body_string(body)).await
+}
+
+/// Starts a mock server that answers every request with `response`.
+async fn server_responding(response: ResponseTemplate) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(any())
-        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .respond_with(response)
         .mount(&server)
         .await;
     server
@@ -35,8 +42,13 @@ async fn received(server: &MockServer) -> Request {
 /// Sends the request that `make` builds from a client for the mock server,
 /// and returns it as the server received it.
 async fn sent(make: impl FnOnce(Postgrest) -> Builder) -> Request {
+    sent_with(Client::new(), make).await
+}
+
+/// Like [`sent`], with a client that sends through `http`.
+async fn sent_with(http: Client, make: impl FnOnce(Postgrest) -> Builder) -> Request {
     let server = server().await;
-    make(Postgrest::new(server.uri()))
+    make(Postgrest::with_client(server.uri(), http))
         .execute()
         .await
         .expect("request is sent");
@@ -361,6 +373,36 @@ async fn builder_new_with_rpc_and_build() {
     assert_eq!(header(&request, "apikey"), Some("anon-key"));
     assert_eq!(header(&request, "content-profile"), Some("personal"));
     assert_eq!(body(&request), "{}");
+}
+
+#[tokio::test]
+async fn with_client_sends_through_the_given_client() {
+    let mut headers = HeaderMap::new();
+    headers.insert("x-client", "custom".parse().unwrap());
+    let http = Client::builder().default_headers(headers).build().unwrap();
+
+    let request = sent_with(http, |client| client.from("users")).await;
+
+    assert_eq!(header(&request, "x-client"), Some("custom"));
+    assert_eq!(header(&request, "accept"), Some("application/json"));
+}
+
+#[tokio::test]
+async fn with_client_timeout_applies() {
+    let server =
+        server_responding(ResponseTemplate::new(200).set_delay(Duration::from_secs(5))).await;
+    let http = Client::builder()
+        .timeout(Duration::from_millis(100))
+        .build()
+        .unwrap();
+
+    let error = Postgrest::with_client(server.uri(), http)
+        .from("users")
+        .execute()
+        .await
+        .expect_err("the request times out");
+
+    assert!(error.is_timeout(), "{error:?}");
 }
 
 #[cfg(feature = "serde")]
