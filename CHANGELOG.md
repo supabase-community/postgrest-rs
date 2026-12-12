@@ -45,7 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | `execute_json::<T>()` | `execute::<T>()` |
 
   A body that cannot be serialized is `PostgrestError::Serialize` from
-  `execute()`, so the chain no longer needs `?`. `Builder::build()` returns a
+  `execute()`, so the chain no longer needs `?`. A 1.x call that still passes
+  a JSON string to `insert`, `upsert`, `update` or `rpc` compiles, but
+  returns `PostgrestError::Serialize` naming the `_raw` method to use. `Builder::build()` returns a
   `Result`. `Builder::rpc()` and `From<serde_json::Error> for PostgrestError`
   are removed.
 

@@ -10,12 +10,13 @@
 ## Usage
 
 Add this to your `Cargo.toml`. The examples also use serde to derive the row
-types:
+types, and `serde_json::json!` for ad hoc bodies:
 
 ```toml
 [dependencies]
 postgrest = "2.0"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 ```
 
 Read rows into your own type:

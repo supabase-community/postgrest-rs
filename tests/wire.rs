@@ -501,6 +501,30 @@ async fn a_body_that_cannot_be_serialized_is_an_error_before_sending() {
 }
 
 #[tokio::test]
+async fn a_string_body_is_an_error() {
+    for make in [
+        |c: Postgrest| c.from("users").insert(r#"[{"id":1}]"#),
+        |c: Postgrest| c.from("users").upsert(r#"{"id":1}"#),
+        |c: Postgrest| c.from("users").update(&String::from("{}")),
+        |c: Postgrest| c.rpc("add", r#"{"a":1}"#),
+    ] {
+        let result = make(Postgrest::new("http://localhost:1")).build();
+        let Err(PostgrestError::Serialize(error)) = result else {
+            panic!("expected a serialization error, got {result:?}");
+        };
+        assert!(error.to_string().contains("insert_raw"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn delete_drops_an_earlier_body() {
+    let request = sent(|client| client.from("users").insert_raw("{}").delete()).await;
+
+    assert_eq!(request.method.as_str(), "DELETE");
+    assert_eq!(body(&request), "");
+}
+
+#[tokio::test]
 async fn a_later_body_replaces_a_body_that_cannot_be_serialized() {
     let bad = std::collections::BTreeMap::from([((1, 2), 3)]);
     let request = sent(|client| client.from("users").insert(&bad).insert_raw("{}")).await;

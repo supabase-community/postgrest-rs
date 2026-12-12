@@ -859,7 +859,8 @@ impl Builder {
     ///     .eq("username", "soedirgo")
     ///     .delete();
     /// ```
-    pub fn delete(self) -> Self {
+    pub fn delete(mut self) -> Self {
+        self.body = None;
         self.mutation(Method::DELETE, None)
     }
 
@@ -877,7 +878,20 @@ impl Builder {
     where
         T: Serialize + ?Sized,
     {
-        self.body = Some(serde_json::to_string(body).map_err(Arc::new));
+        let body = serde_json::to_string(body).and_then(|json| {
+            // A `&str` body is serialized as a JSON string, which is not a row
+            // or a set of parameters. It is almost always a JSON text that was
+            // meant for a `_raw` method, as in 1.x.
+            if json.starts_with('"') {
+                Err(serde::ser::Error::custom(
+                    "the body is a string, not rows or parameters; \
+                     for a JSON text, use insert_raw, upsert_raw, update_raw or rpc_raw",
+                ))
+            } else {
+                Ok(json)
+            }
+        });
+        self.body = Some(body.map_err(Arc::new));
         self
     }
 
