@@ -169,6 +169,8 @@ async fn maybe_single_delete_of_many_rows_rolls_back() -> Result<(), Box<dyn std
         channel_id: 1,
         username: "supabot",
     };
+    let clean_up = || client.from("messages").eq("message", text).delete();
+    let _: Vec<Message> = clean_up().execute().await?;
     let _: Vec<Message> = client
         .from("messages")
         .insert(&[&row, &row])
@@ -192,11 +194,6 @@ async fn maybe_single_delete_of_many_rows_rolls_back() -> Result<(), Box<dyn std
         .await?;
     assert_eq!(left.len(), 2);
 
-    let _: Vec<Message> = client
-        .from("messages")
-        .eq("message", text)
-        .delete()
-        .execute()
-        .await?;
+    let _: Vec<Message> = clean_up().execute().await?;
     Ok(())
 }

@@ -1,7 +1,6 @@
 use std::{borrow::Cow, fmt, sync::Arc};
 
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::Value;
 
 use crate::{ApiError, PostgrestError, Response};
 use reqwest::{
@@ -720,9 +719,9 @@ impl Builder {
     /// More than one row is still [`PostgrestError::Api`] (`406`,
     /// `PGRST116`).
     ///
-    /// A read asks for the usual JSON array and counts its rows, so with
-    /// more than one row the whole array is downloaded before the error;
-    /// [`Builder::execute_raw`] and [`Builder::send`] return that array.
+    /// A read asks for the usual JSON array, with `limit=2` unless you set a
+    /// limit, and counts its rows; [`Builder::execute_raw`] and
+    /// [`Builder::send`] return that array.
     /// An insert, update or delete asks PostgREST for one object, as
     /// [`Builder::single`] does, so PostgREST rolls back a change to more
     /// than one row.
@@ -1095,7 +1094,7 @@ impl Builder {
             .transpose()
             .map_err(PostgrestError::Serialize)?
             .unwrap_or_default();
-        if let Some(schema) = self.schema {
+        if let Some(schema) = self.schema.take() {
             let key = if is_read {
                 "Accept-Profile"
             } else {
@@ -1105,6 +1104,10 @@ impl Builder {
         }
         if let Some(prefer) = self.prefer.header_value() {
             self.headers.map.insert("Prefer", prefer);
+        }
+        if is_read && self.maybe_single && self.query_mut("limit").is_none() {
+            // Two rows are enough to tell that there is more than one.
+            self.queries.push(("limit".to_owned(), "2".to_owned()));
         }
         if !is_read {
             self.headers
@@ -1168,16 +1171,14 @@ impl Builder {
         if !self.maybe_single {
             return self.execute_raw().await?.json().await;
         }
-        let value = if self.is_read() {
-            at_most_one(self.execute_raw().await?.json().await?)?
-        } else {
-            match self.execute_raw().await {
-                Ok(resp) => resp.json().await?,
-                Err(PostgrestError::Api(error)) if is_no_row(&error) => Value::Null,
-                Err(error) => return Err(error),
-            }
-        };
-        serde_json::from_value(value).map_err(PostgrestError::Deserialize)
+        if self.is_read() {
+            return at_most_one(&self.execute_raw().await?.bytes().await?);
+        }
+        match self.execute_raw().await {
+            Ok(resp) => resp.json().await,
+            Err(PostgrestError::Api(error)) if is_no_row(&error) => null(),
+            Err(error) => Err(error),
+        }
     }
 
     /// Executes the PostgREST request and returns the response, for a body
@@ -1238,20 +1239,26 @@ fn is_no_row(error: &ApiError) -> bool {
             .is_some_and(|details| details.contains(" 0 rows"))
 }
 
+/// JSON `null` as `T`.
+fn null<T: DeserializeOwned>() -> Result<T, PostgrestError> {
+    serde_json::from_slice(b"null").map_err(PostgrestError::Deserialize)
+}
+
 /// The one row of a [`Builder::maybe_single`] read, or `null` for none.
 /// More than one row is the error PostgREST gives for a single object.
-fn at_most_one(rows: Value) -> Result<Value, PostgrestError> {
-    let Value::Array(mut rows) = rows else {
-        return Ok(rows);
-    };
+fn at_most_one<T: DeserializeOwned>(body: &[u8]) -> Result<T, PostgrestError> {
+    if body.is_empty() {
+        return null();
+    }
+    let mut rows: Vec<T> = serde_json::from_slice(body).map_err(PostgrestError::Deserialize)?;
     match rows.len() {
-        0 => Ok(Value::Null),
+        0 => null(),
         1 => Ok(rows.remove(0)),
-        n => {
+        _ => {
             let body = serde_json::json!({
                 "code": "PGRST116",
                 "message": "Cannot coerce the result to a single JSON object",
-                "details": format!("The result contains {} rows", n),
+                "details": "The result contains more than one row",
             });
             Err(PostgrestError::Api(Box::new(ApiError::new(
                 406,
@@ -1521,11 +1528,31 @@ mod tests {
     }
 
     #[test]
+    fn maybe_single_reads_at_most_two_rows() {
+        let limit = |builder: Builder| {
+            let request = builder.build().unwrap().build().unwrap();
+            let url = request.url().clone();
+            url.query_pairs()
+                .filter(|(key, _)| key == "limit")
+                .map(|(_, value)| value.into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(limit(table_builder().maybe_single()), ["2"]);
+        assert_eq!(limit(table_builder().maybe_single().limit(5)), ["5"]);
+        assert!(limit(table_builder().maybe_single().delete()).is_empty());
+    }
+
+    #[test]
     fn at_most_one_row() {
-        use serde_json::json;
-        assert_eq!(at_most_one(json!([])).unwrap(), Value::Null);
-        assert_eq!(at_most_one(json!([{"id": 1}])).unwrap(), json!({"id": 1}));
-        let error = at_most_one(json!([{"id": 1}, {"id": 2}])).unwrap_err();
+        use serde_json::Value;
+
+        assert_eq!(at_most_one::<Option<Value>>(b"").unwrap(), None);
+        assert_eq!(at_most_one::<Option<Value>>(b"[]").unwrap(), None);
+        assert_eq!(
+            at_most_one::<Option<Value>>(br#"[{"id": 1}]"#).unwrap(),
+            Some(serde_json::json!({"id": 1}))
+        );
+        let error = at_most_one::<Option<Value>>(br#"[{"id": 1}, {"id": 2}]"#).unwrap_err();
         let error = error.api().unwrap();
         assert_eq!(error.status, 406);
         assert_eq!(error.code.as_deref(), Some("PGRST116"));
