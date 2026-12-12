@@ -3,6 +3,8 @@
 //!
 //! The integration tests in `client.rs` need a running PostgREST; these do not.
 
+use std::time::Duration;
+
 use postgrest::{Builder, ExplainOptions, PlanFormat, Postgrest};
 use reqwest::{Client, header::HeaderMap};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::any};
@@ -361,6 +363,45 @@ async fn builder_new_with_rpc_and_build() {
     assert_eq!(header(&request, "apikey"), Some("anon-key"));
     assert_eq!(header(&request, "content-profile"), Some("personal"));
     assert_eq!(body(&request), "{}");
+}
+
+#[tokio::test]
+async fn with_client_sends_through_the_given_client() {
+    let server = server().await;
+    let mut headers = HeaderMap::new();
+    headers.insert("x-client", "custom".parse().unwrap());
+    let http = Client::builder().default_headers(headers).build().unwrap();
+
+    Postgrest::with_client(server.uri(), http)
+        .from("users")
+        .execute()
+        .await
+        .expect("request is sent");
+    let request = received(&server).await;
+
+    assert_eq!(header(&request, "x-client"), Some("custom"));
+    assert_eq!(header(&request, "accept"), Some("application/json"));
+}
+
+#[tokio::test]
+async fn with_client_timeout_applies() {
+    let server = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+        .mount(&server)
+        .await;
+    let http = Client::builder()
+        .timeout(Duration::from_millis(100))
+        .build()
+        .unwrap();
+
+    let error = Postgrest::with_client(server.uri(), http)
+        .from("users")
+        .execute()
+        .await
+        .expect_err("the request times out");
+
+    assert!(error.is_timeout(), "{error:?}");
 }
 
 #[cfg(feature = "serde")]
