@@ -244,7 +244,7 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.queries.push(("order".to_string(), columns.into()));
+        self.append_order("order".to_string(), columns.into());
         self
     }
 
@@ -287,14 +287,20 @@ impl Builder {
             "nullslast"
         };
         let term = format!("{}.{}.{}", columns.into(), direction, nulls);
-        match self.queries.iter_mut().find(|(k, _)| k == &key) {
+        self.append_order(key, term);
+        self
+    }
+
+    /// Appends `term` to the `key` order param, so chained order calls send
+    /// one param instead of duplicates.
+    fn append_order(&mut self, key: String, term: String) {
+        match self.queries.iter_mut().find(|(k, _)| *k == key) {
             Some((_, existing)) => {
                 existing.push(',');
                 existing.push_str(&term);
             }
             None => self.queries.push((key, term)),
         }
-        self
     }
 
     /// Limits the result with the specified `count`.
@@ -814,6 +820,25 @@ mod tests {
             ["name.asc.nullslast,id.desc.nullslast"]
         );
         assert_eq!(query_values(&builder, "order"), ["code.asc.nullsfirst"]);
+    }
+
+    #[test]
+    fn chained_order_merges_into_one_param() {
+        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+            .order("name.asc")
+            .order("id.desc");
+        assert_eq!(query_values(&builder, "order"), ["name.asc,id.desc"]);
+    }
+
+    #[test]
+    fn order_after_order_with_options_merges_into_one_param() {
+        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+            .order_with_options("name", None::<String>, true, false)
+            .order("id.desc");
+        assert_eq!(
+            query_values(&builder, "order"),
+            ["name.asc.nullslast,id.desc"]
+        );
     }
 
     #[test]
