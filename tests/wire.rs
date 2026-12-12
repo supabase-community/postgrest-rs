@@ -664,7 +664,7 @@ async fn rpc_get_sends_the_params_in_the_query() {
             .rpc(
                 "users_with_status",
                 &serde_json::json!({
-                    "statuses": ["ONLINE", "OFFLINE"],
+                    "statuses": ["ONLINE", "a,b"],
                     "name": "a,b",
                     "limit_to": 3,
                     "unset": null,
@@ -683,7 +683,7 @@ async fn rpc_get_sends_the_params_in_the_query() {
             ("username", "eq.supabot"),
             ("limit_to", "3"),
             ("name", "a,b"),
-            ("statuses", "{ONLINE,OFFLINE}"),
+            ("statuses", r#"{"ONLINE","a,b"}"#),
         ],
     );
 }
@@ -692,4 +692,17 @@ async fn rpc_get_sends_the_params_in_the_query() {
 async fn get_leaves_a_table_request_as_it_is() {
     let request = sent(|client| client.from("users").delete().get()).await;
     assert_eq!(request.method.as_str(), "DELETE");
+}
+
+#[tokio::test]
+async fn head_sends_an_rpc_as_a_head_request() {
+    let request = sent(|client| {
+        client
+            .rpc("get_status", &serde_json::json!({"name_param": "supabot"}))
+            .exact_count()
+            .head()
+    })
+    .await;
+    assert_eq!(request.method.as_str(), "HEAD");
+    assert_query(&request, &[("name_param", "supabot")]);
 }

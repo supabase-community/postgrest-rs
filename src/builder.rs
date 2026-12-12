@@ -703,7 +703,8 @@ impl Builder {
 
     /// Sends a read as a `HEAD` request: the response has the headers of
     /// the read, such as the count of [`Builder::exact_count`], but no rows.
-    /// An insert, upsert, update, delete or `POST` RPC is sent as it is.
+    /// An insert, upsert, update or delete is sent as it is. An RPC is sent
+    /// with its params in the query string, as with [`Builder::get`].
     ///
     /// The empty body reads as JSON `null`, so execute it as `()`, as in
     /// `execute_with_count::<()>()`: a `Vec<T>` fails to deserialize, and an
@@ -731,6 +732,9 @@ impl Builder {
     /// ```
     pub fn head(mut self) -> Self {
         self.head = true;
+        if self.rpc {
+            self.method = Method::GET;
+        }
         self
     }
 
@@ -811,6 +815,11 @@ impl Builder {
     pub fn single(mut self) -> Self {
         self.set_accept(HeaderValue::from_static(OBJECT_JSON));
         self
+    }
+
+    /// Whether `max_affected` applies: an update, a delete or a `POST` RPC.
+    fn can_limit(&self) -> bool {
+        matches!(self.method, Method::PATCH | Method::DELETE) || (self.rpc && !self.is_read())
     }
 
     /// Whether the request only reads (`GET` or `HEAD`).
@@ -1116,7 +1125,7 @@ impl Builder {
         self
     }
 
-    /// Makes an update or delete fail, and change nothing, if it would
+    /// Makes an update, delete or `POST` RPC fail, and change nothing, if it would
     /// change more than `count` rows (`Prefer: handling=strict,
     /// max-affected=count`). The error is [`PostgrestError::Api`] with code
     /// `PGRST124`. Other requests do not send it. PostgREST 13 or later;
@@ -1353,18 +1362,16 @@ impl Builder {
     /// [`PostgrestError::Serialize`] if a typed body cannot be serialized.
     pub fn build(mut self) -> Result<RequestBuilder, PostgrestError> {
         let is_read = self.is_read();
-        let body = self
+        let mut body = self
             .body
             .take()
             .transpose()
             .map_err(PostgrestError::Serialize)?
             .unwrap_or_default();
-        let body = if self.rpc && is_read {
+        if self.rpc && is_read {
             self.queries.extend(params_of(&body)?);
-            String::new()
-        } else {
-            body
-        };
+            body.clear();
+        }
         if let Some(schema) = self.schema.take() {
             let key = if is_read {
                 "Accept-Profile"
@@ -1373,10 +1380,7 @@ impl Builder {
             };
             self.headers.insert_user(key, &schema);
         }
-        if let Some(prefer) = self.prefer.header_value(
-            is_read,
-            matches!(self.method, Method::PATCH | Method::DELETE),
-        ) {
+        if let Some(prefer) = self.prefer.header_value(is_read, self.can_limit()) {
             self.headers.map.insert("Prefer", prefer);
         }
         if is_read && self.maybe_single && self.query_mut("limit").is_none() {
@@ -1556,27 +1560,36 @@ fn is_no_row(error: &ApiError) -> bool {
 /// The query params of a `GET` RPC: each param of the JSON object `body`
 /// as text, without the `null` ones.
 fn params_of(body: &str) -> Result<Vec<(String, String)>, PostgrestError> {
+    use serde_json::Value;
     if body.is_empty() {
         return Ok(Vec::new());
     }
-    let params: serde_json::Map<String, serde_json::Value> =
+    let params: serde_json::Map<String, Value> =
         serde_json::from_str(body).map_err(|error| PostgrestError::Serialize(Arc::new(error)))?;
-    let text = |value: &serde_json::Value| match value {
-        serde_json::Value::String(text) => text.clone(),
+    let text = |value: Value| match value {
+        Value::String(text) => text,
         other => other.to_string(),
     };
     Ok(params
-        .iter()
+        .into_iter()
         .filter(|(_, value)| !value.is_null())
         .map(|(name, value)| {
             let value = match value {
-                serde_json::Value::Array(items) => {
-                    let items: Vec<String> = items.iter().map(text).collect();
-                    format!("{{{}}}", items.join(","))
+                // A PostgreSQL array literal, with each item quoted.
+                Value::Array(items) => {
+                    let mut array = String::from("{");
+                    for (i, item) in items.into_iter().enumerate() {
+                        if i > 0 {
+                            array.push(',');
+                        }
+                        push_quoted(&mut array, &text(item));
+                    }
+                    array.push('}');
+                    array
                 }
                 other => text(other),
             };
-            (name.clone(), value)
+            (name, value)
         })
         .collect())
 }
