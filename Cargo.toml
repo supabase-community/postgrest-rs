@@ -17,7 +17,7 @@ edition = "2021"
 serde = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["query"] }
+reqwest = { version = "0.13", default-features = false, features = ["query", "rustls"] }
 serde = { version = "1", optional = true, features = ["derive"] }
 serde_json = { version = "1", optional = true }
 
