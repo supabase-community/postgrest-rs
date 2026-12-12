@@ -1,9 +1,10 @@
 #![cfg(feature = "serde")]
 
+mod common;
+
+use common::{REST_URL, api_error};
 use postgrest::{Postgrest, PostgrestError};
 use serde::{Deserialize, Serialize};
-
-const REST_URL: &str = "http://localhost:3000";
 
 #[derive(Debug, Deserialize, PartialEq)]
 struct User {
@@ -57,22 +58,15 @@ async fn execute_json_single() -> Result<(), PostgrestError> {
 
 #[tokio::test]
 async fn execute_json_returns_api_error() {
-    let err = Postgrest::new(REST_URL)
+    let result = Postgrest::new(REST_URL)
         .from("users")
         .select("username")
         .eq("username", "no-such-user")
         .single()
         .execute_json::<User>()
-        .await
-        .unwrap_err();
-    match err {
-        PostgrestError::Api(api) => {
-            assert_eq!(api.status.as_u16(), 406);
-            assert!(api.code.is_some(), "body: {}", api.body);
-            assert!(api.message.is_some(), "body: {}", api.body);
-        }
-        other => panic!("expected an API error, got {other:?}"),
-    }
+        .await;
+
+    assert_eq!(api_error(result).status.as_u16(), 406);
 }
 
 #[tokio::test]

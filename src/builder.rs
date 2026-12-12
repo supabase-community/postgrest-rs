@@ -845,26 +845,8 @@ impl Builder {
     ///
     /// A non-success status code (4xx or 5xx) is an error:
     /// [`PostgrestError::Api`] with PostgREST's `code`, `message`, `details`
-    /// and `hint`. To get the response as it is, whatever its status, use
-    /// [`Builder::send`].
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::{Postgrest, PostgrestError};
-    ///
-    /// # async fn run() -> Result<(), PostgrestError> {
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// match client.from("users").select("*").single().execute().await {
-    ///     Ok(resp) => println!("{}", resp.text().await?),
-    ///     Err(PostgrestError::Api(error)) if error.code.as_deref() == Some("PGRST116") => {
-    ///         println!("no such user")
-    ///     }
-    ///     Err(error) => return Err(error),
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// and `hint` (see [`PostgrestError::api`]). To get the response as it
+    /// is, whatever its status, use [`Builder::send`].
     pub async fn execute(self) -> Result<Response, PostgrestError> {
         let resp = self.send().await?;
         let status = resp.status();

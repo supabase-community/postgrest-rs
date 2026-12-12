@@ -184,27 +184,9 @@ let resp = client
 
 ### Errors
 
-`execute()` returns an error for a non-2xx response:
-`PostgrestError::Api` with PostgREST's `code`, `message`, `details` and
-`hint`. Use `send()` to get the response as it is, whatever its status.
-
-```rust
-use postgrest::{Postgrest, PostgrestError};
-
-let result = client
-    .from("users")
-    .eq("username", "nobody")
-    .single()
-    .execute()
-    .await;
-match result {
-    Ok(resp) => println!("{}", resp.text().await?),
-    Err(PostgrestError::Api(error)) if error.code.as_deref() == Some("PGRST116") => {
-        println!("no such user")
-    }
-    Err(error) => return Err(error.into()),
-}
-```
+`execute()` returns an error for a non-2xx response: `PostgrestError::Api`,
+with PostgREST's `code`, `message`, `details` and `hint`. Use `send()` to get
+the response as it is, whatever its status.
 
 Check out the [API docs](https://docs.rs/postgrest) for more info!
 

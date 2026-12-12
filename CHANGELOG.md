@@ -25,17 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `insert_header()` takes any `AsRef<str>` name instead of `IntoHeaderName`.
   `HeaderName` constants still work.
 - `execute()` returns `Err(PostgrestError::Api(..))` for a non-2xx response,
-  with PostgREST's `code`, `message`, `details` and `hint`, and
-  `PostgrestError::Request` when the request cannot be built or sent. It used
-  to return `Ok` with the response for any status
-  ([#87](https://github.com/supabase-community/postgrest-rs/issues/87)).
-  `PostgrestError` and `ApiError` no longer need the `serde` feature.
-
-  Migration: code that checked `resp.status()` after `execute()` can match on
-  `PostgrestError::Api` instead. To keep the old behaviour, call the new
-  `send()`, which returns the response whatever its status. Code that called
-  `reqwest::Error` methods on the error matches
-  `PostgrestError::Request(e)` first.
+  with PostgREST's `code`, `message`, `details` and `hint`
+  ([#87](https://github.com/supabase-community/postgrest-rs/issues/87)). A
+  request error is `PostgrestError::Request`. `PostgrestError` and `ApiError`
+  no longer need the `serde` feature. To keep the old behaviour (`Ok` for any
+  status), call the new `send()`.
 
 ### Added
 

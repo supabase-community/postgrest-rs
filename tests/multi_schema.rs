@@ -1,10 +1,11 @@
+mod common;
+
+use common::{REST_URL, api_error};
 use postgrest::reqwest::Response;
-use postgrest::{ApiError, Postgrest, PostgrestError};
+use postgrest::{Postgrest, PostgrestError};
 
 use serde_json::{Value, json};
 use std::error::Error;
-
-const REST_URL: &str = "http://localhost:3000";
 
 #[tokio::test]
 async fn read_other_schema() -> Result<(), Box<dyn Error>> {
@@ -127,15 +128,6 @@ async fn nonexisting_schema_for_rpc() -> Result<(), Box<dyn Error>> {
         .await;
     assert_unknown_schema(result);
     Ok(())
-}
-
-/// Returns the PostgREST error of a failed request.
-#[track_caller]
-fn api_error(result: Result<Response, PostgrestError>) -> Box<ApiError> {
-    match result {
-        Err(PostgrestError::Api(error)) => error,
-        other => panic!("expected a PostgREST error, got {other:?}"),
-    }
 }
 
 /// Checks the error for a schema that PostgREST does not expose. The message

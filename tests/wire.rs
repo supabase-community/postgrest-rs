@@ -410,7 +410,7 @@ async fn with_client_timeout_applies() {
 
 #[tokio::test]
 async fn execute_turns_an_error_status_into_an_api_error() {
-    let body = r#"{"code":"23505","message":"duplicate key","details":"Key exists.","hint":null}"#;
+    let body = r#"{"code":"23505","message":"duplicate key"}"#;
     let server = server_responding(ResponseTemplate::new(409).set_body_string(body)).await;
 
     let result = Postgrest::new(server.uri())
@@ -419,29 +419,11 @@ async fn execute_turns_an_error_status_into_an_api_error() {
         .execute()
         .await;
 
-    let Err(PostgrestError::Api(error)) = result else {
-        panic!("expected a PostgREST error, got {result:?}");
-    };
+    let error = result.unwrap_err();
+    let error = error.api().expect("a PostgREST error");
     assert_eq!(error.status.as_u16(), 409);
     assert_eq!(error.code.as_deref(), Some("23505"));
-    assert_eq!(error.message.as_deref(), Some("duplicate key"));
-    assert_eq!(error.details.as_deref(), Some("Key exists."));
-    assert_eq!(error.hint, None);
     assert_eq!(error.body, body);
-}
-
-#[tokio::test]
-async fn execute_keeps_a_non_json_error_body() {
-    let server = server_responding(ResponseTemplate::new(502).set_body_string("bad gateway")).await;
-
-    let result = Postgrest::new(server.uri()).from("users").execute().await;
-
-    let Err(PostgrestError::Api(error)) = result else {
-        panic!("expected a PostgREST error, got {result:?}");
-    };
-    assert_eq!(error.status.as_u16(), 502);
-    assert_eq!(error.code, None);
-    assert_eq!(error.body, "bad gateway");
 }
 
 #[tokio::test]

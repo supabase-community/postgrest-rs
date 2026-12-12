@@ -3,7 +3,9 @@ use postgrest::{Postgrest, PostgrestError};
 use serde_json::{Value, json};
 use std::error::Error;
 
-const REST_URL: &str = "http://localhost:3000";
+mod common;
+
+use common::REST_URL;
 
 #[tokio::test]
 async fn basic_data() -> Result<(), Box<dyn Error>> {

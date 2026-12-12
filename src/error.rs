@@ -40,7 +40,7 @@ pub struct ApiError {
     pub body: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct ApiErrorBody {
     code: Option<String>,
     message: Option<String>,
@@ -50,18 +50,39 @@ struct ApiErrorBody {
 
 impl ApiError {
     pub(crate) fn new(status: StatusCode, body: String) -> Self {
-        let parsed: Option<ApiErrorBody> = serde_json::from_str(&body).ok();
-        let (code, message, details, hint) = match parsed {
-            Some(b) => (b.code, b.message, b.details, b.hint),
-            None => (None, None, None, None),
-        };
+        let parsed: ApiErrorBody = serde_json::from_str(&body).unwrap_or_default();
         ApiError {
             status,
-            code,
-            message,
-            details,
-            hint,
+            code: parsed.code,
+            message: parsed.message,
+            details: parsed.details,
+            hint: parsed.hint,
             body,
+        }
+    }
+}
+
+impl PostgrestError {
+    /// The PostgREST error, if this is [`PostgrestError::Api`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// # use postgrest::Postgrest;
+    /// # async fn run() {
+    /// # let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let result = client.from("users").select("*").single().execute().await;
+    /// if let Err(error) = &result {
+    ///     if error.api().and_then(|e| e.code.as_deref()) == Some("PGRST116") {
+    ///         println!("no such user");
+    ///     }
+    /// }
+    /// # }
+    /// ```
+    pub fn api(&self) -> Option<&ApiError> {
+        match self {
+            PostgrestError::Api(error) => Some(error),
+            _ => None,
         }
     }
 }
