@@ -5,7 +5,11 @@
 # unpublished version.
 release_always = false
 # CHANGELOG.md has a hand-written entry for 2.0.0: the commits since 1.6.0 do
-# not mark their breaking changes. Turn this on after 2.0.0 (#98).
+# not mark their breaking changes. With this off, release-plz does not touch
+# CHANGELOG.md and the GitHub release has no body. For 2.0.0 (#98), in the
+# release PR: rename `## [Unreleased]` to `## [2.0.0] - <date>` and add a new
+# empty `## [Unreleased]`. After the release, copy the notes into the GitHub
+# release and remove this line.
 changelog_update = false
 
 [changelog]

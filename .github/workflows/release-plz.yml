@@ -3,16 +3,19 @@ name: Release-plz
 # Keeps a release PR open with the next version, and publishes to crates.io
 # when that PR is merged (see release-plz.toml).
 #
-# Secrets: CARGO_REGISTRY_TOKEN to publish (without it, crates.io trusted
-# publishing is used). Optional RELEASE_PLZ_TOKEN (GitHub App or fine-grained
-# token with contents and pull-requests write): PRs opened with the default
-# GITHUB_TOKEN do not start CI.
+# Publishing uses crates.io trusted publishing: on crates.io, add this
+# repository and the workflow file `release-plz.yml` as a trusted publisher.
+# Optional RELEASE_PLZ_TOKEN secret (GitHub App or fine-grained token with
+# contents and pull-requests write): PRs opened with the default GITHUB_TOKEN
+# do not start CI.
 
 on:
   push:
     # Only the default branch runs the jobs (see `if:`), before and after the
     # rename of master to main (#79).
     branches: [main, master]
+  # To retry a failed publish.
+  workflow_dispatch:
 
 jobs:
   release:
@@ -36,7 +39,6 @@ jobs:
           command: release
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   release-pr:
     name: Release PR

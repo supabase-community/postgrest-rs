@@ -65,6 +65,8 @@ The next release is 2.0.0 ([#99](https://github.com/supabase-community/postgrest
 - CI tests against PostgREST v10.1.2, v14.18 and v16.8.
 - Releases are made with release-plz, and this changelog is kept from now on.
 
-## [1.6.0] and earlier
+## 1.6.0 and earlier
 
 See the [GitHub releases](https://github.com/supabase-community/postgrest-rs/releases).
+
+[Unreleased]: https://github.com/supabase-community/postgrest-rs/compare/v1.6.0...HEAD
