@@ -920,6 +920,34 @@ mod tests {
     }
 
     #[test]
+    fn in_leaves_plain_values_unquoted() {
+        let builder = table_builder().in_("name", ["China", "France"]);
+        assert_eq!(query_values(&builder, "name"), ["in.(China,France)"]);
+    }
+
+    #[test]
+    fn in_quotes_values_with_reserved_characters() {
+        let cases = [
+            ("a,b", r#""a,b""#),
+            ("carrot (big)", r#""carrot (big)""#),
+            ("a)", r#""a)""#),
+            ("a b", r#""a b""#),
+            ("tab\tvalue", "\"tab\tvalue\""),
+            (r#"say "hi""#, r#""say \"hi\"""#),
+            (r"back\slash", r#""back\\slash""#),
+            ("", r#""""#),
+        ];
+        for (value, quoted) in cases {
+            let builder = table_builder().in_("name", [value, "x"]);
+            assert_eq!(
+                query_values(&builder, "name"),
+                [format!("in.({quoted},x)")],
+                "value {value:?}"
+            );
+        }
+    }
+
+    #[test]
     fn select_assert_query() {
         let client = Client::new();
         let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).select("some_table");

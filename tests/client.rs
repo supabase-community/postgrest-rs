@@ -379,3 +379,36 @@ async fn invalid_auth_token_is_an_execute_error() {
 
     assert!(result.unwrap_err().is_builder());
 }
+
+#[tokio::test]
+async fn in_filter_with_reserved_characters() -> Result<(), Box<dyn Error>> {
+    const QUOTED_USER: &str = r#"say "hi" \there"#;
+    let client = Postgrest::new(REST_URL);
+    let row = serde_json::json!([{ "username": QUOTED_USER, "status": "ONLINE" }]);
+    let upsert = client
+        .from("users")
+        .upsert(row.to_string())
+        .execute()
+        .await?;
+    assert!(upsert.status().is_success(), "upsert {}", upsert.status());
+
+    let resp = client
+        .from("users")
+        .select("username")
+        .in_(
+            "username",
+            ["ihave.special,c:haracter(s)", "supabot", QUOTED_USER],
+        )
+        .execute()
+        .await?;
+    assert_eq!(resp.status().as_u16(), 200);
+    let body = json::parse(&resp.text().await?)?;
+    let mut usernames: Vec<String> = body.members().map(|u| u["username"].to_string()).collect();
+    usernames.sort();
+
+    let mut expected = vec!["ihave.special,c:haracter(s)", "supabot", QUOTED_USER];
+    expected.sort();
+    assert_eq!(usernames, expected);
+
+    Ok(())
+}
