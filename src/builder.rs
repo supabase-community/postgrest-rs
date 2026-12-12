@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{borrow::Cow, fmt, sync::Arc};
 
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -111,6 +111,69 @@ impl Prefer {
         }
         (!value.is_empty())
             .then(|| HeaderValue::from_str(&value).expect("Prefer parts are ASCII constants"))
+    }
+}
+
+/// The query param `key` for the main table, or `table.key` for a
+/// referenced (embedded) table. An empty `table` means the main table.
+fn param_key<'a>(table: Option<&str>, key: &'a str) -> Cow<'a, str> {
+    match table {
+        Some(table) if !table.is_empty() => Cow::Owned(format!("{}.{}", table, key)),
+        _ => Cow::Borrowed(key),
+    }
+}
+
+/// Options for [`Builder::order`] and [`Builder::referenced_order`].
+///
+/// The default is ascending, with PostgreSQL's default place for nulls
+/// (last when ascending, first when descending).
+///
+/// ```
+/// use postgrest::OrderOptions;
+///
+/// let newest_first = OrderOptions::default().descending().nulls_last();
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OrderOptions {
+    descending: bool,
+    nulls_first: Option<bool>,
+}
+
+impl OrderOptions {
+    /// Orders from the largest to the smallest value.
+    pub fn descending(mut self) -> Self {
+        self.descending = true;
+        self
+    }
+
+    /// Orders from the smallest to the largest value (the default).
+    pub fn ascending(mut self) -> Self {
+        self.descending = false;
+        self
+    }
+
+    /// Puts nulls before the other values.
+    pub fn nulls_first(mut self) -> Self {
+        self.nulls_first = Some(true);
+        self
+    }
+
+    /// Puts nulls after the other values.
+    pub fn nulls_last(mut self) -> Self {
+        self.nulls_first = Some(false);
+        self
+    }
+
+    /// The order term for `column`, such as `name.desc.nullslast`.
+    fn term(self, column: &str) -> String {
+        let direction = if self.descending { "desc" } else { "asc" };
+        let nulls = match self.nulls_first {
+            Some(true) => ".nullsfirst",
+            Some(false) => ".nullslast",
+            None => "",
+        };
+        format!("{}.{}{}", column, direction, nulls)
     }
 }
 
@@ -372,79 +435,67 @@ impl Builder {
         self
     }
 
-    /// Orders the result with the specified `columns`.
+    /// Orders the result by `column`, ascending by default. Chain calls to
+    /// order by more columns: the first call is the main order.
+    ///
+    /// `column` is one column name, without `.asc` or other modifiers, or a
+    /// JSON path such as `data->age`. Put a name that has `,`, `.`, `:` or
+    /// spaces in double quotes: `"\"my,column\""`.
     ///
     /// # Example
     ///
     /// ```
-    /// use postgrest::Postgrest;
+    /// use postgrest::{OrderOptions, Postgrest};
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// client
     ///     .from("users")
     ///     .select("*")
-    ///     .order("username.desc.nullsfirst,age_range");
+    ///     .order("username", OrderOptions::default().descending().nulls_first())
+    ///     .order("age_range", OrderOptions::default());
     /// ```
-    pub fn order<T>(mut self, columns: T) -> Self
+    pub fn order<T>(mut self, column: T, options: OrderOptions) -> Self
     where
-        T: Into<String>,
+        T: AsRef<str>,
     {
-        self.append_order("order", columns.into());
+        self.append_order(None, column.as_ref(), options);
         self
     }
 
-    /// Orders the result of a foreign table with the specified `columns`.
+    /// Orders the rows of the referenced (embedded) `table`, like
+    /// [`Builder::order`] for the main table.
     ///
     /// # Example
     ///
     /// ```
-    /// use postgrest::Postgrest;
+    /// use postgrest::{OrderOptions, Postgrest};
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// client
     ///     .from("countries")
     ///     .select("name, cities(name)")
-    ///     .order_with_options("name", Some("cities"), true, false);
+    ///     .referenced_order("cities", "name", OrderOptions::default().descending());
     /// ```
-    pub fn order_with_options<T, U>(
-        mut self,
-        columns: T,
-        foreign_table: Option<U>,
-        ascending: bool,
-        nulls_first: bool,
-    ) -> Self
+    pub fn referenced_order<T, U>(mut self, table: T, column: U, options: OrderOptions) -> Self
     where
-        T: Into<String>,
-        U: Into<String>,
+        T: AsRef<str>,
+        U: AsRef<str>,
     {
-        let mut key = "order".to_string();
-        if let Some(foreign_table) = foreign_table {
-            let foreign_table = foreign_table.into();
-            if !foreign_table.is_empty() {
-                key = format!("{}.order", foreign_table);
-            }
-        }
-
-        let direction = if ascending { "asc" } else { "desc" };
-        let nulls = if nulls_first {
-            "nullsfirst"
-        } else {
-            "nullslast"
-        };
-        let term = format!("{}.{}.{}", columns.into(), direction, nulls);
-        self.append_order(&key, term);
+        self.append_order(Some(table.as_ref()), column.as_ref(), options);
         self
     }
 
-    /// Appends `term` to the `key` order param, so chained order calls send
-    /// one param instead of duplicates.
-    fn append_order(&mut self, key: &str, term: String) {
-        match self.query_mut(key) {
+    /// Appends a term to the order param of `table` (or the main table), so
+    /// chained order calls send one param instead of duplicates.
+    fn append_order(&mut self, table: Option<&str>, column: &str, options: OrderOptions) {
+        let key = param_key(table, "order");
+        let term = options.term(column);
+        match self.query_mut(&key) {
             Some(existing) => {
                 existing.push(',');
                 existing.push_str(&term);
             }
-            None => self.queries.push((key.to_owned(), term)),
+            None => self.queries.push((key.into_owned(), term)),
         }
     }
 
@@ -456,8 +507,17 @@ impl Builder {
             .map(|(_, v)| v)
     }
 
-    /// Limits the result with the specified `count`, with the `limit` query
-    /// parameter. A later call replaces an earlier one.
+    /// Sets the `key` query param, replacing any earlier value.
+    fn set_query(&mut self, key: &str, value: impl ToString) {
+        let value = value.to_string();
+        match self.query_mut(key) {
+            Some(existing) => *existing = value,
+            None => self.queries.push((key.to_owned(), value)),
+        }
+    }
+
+    /// Limits the result to `count` rows, with the `limit` query parameter.
+    /// A later call replaces an earlier one.
     ///
     /// # Example
     ///
@@ -475,16 +535,8 @@ impl Builder {
         self
     }
 
-    /// Sets the `key` query param, replacing any earlier value.
-    fn set_query(&mut self, key: &str, value: impl ToString) {
-        let value = value.to_string();
-        match self.query_mut(key) {
-            Some(existing) => *existing = value,
-            None => self.queries.push((key.to_owned(), value)),
-        }
-    }
-
-    /// Limits the result of a foreign table with the specified `count`.
+    /// Limits the rows of the referenced (embedded) `table` to `count`, like
+    /// [`Builder::limit`] for the main table.
     ///
     /// # Example
     ///
@@ -495,18 +547,18 @@ impl Builder {
     /// client
     ///     .from("countries")
     ///     .select("name, cities(name)")
-    ///     .foreign_table_limit(1, "cities");
+    ///     .referenced_limit("cities", 1);
     /// ```
-    pub fn foreign_table_limit<T>(mut self, count: usize, foreign_table: T) -> Self
+    pub fn referenced_limit<T>(mut self, table: T, count: usize) -> Self
     where
-        T: Into<String>,
+        T: AsRef<str>,
     {
-        self.set_query(&format!("{}.limit", foreign_table.into()), count);
+        self.set_query(&param_key(Some(table.as_ref()), "limit"), count);
         self
     }
 
-    /// Limits the result to rows within the specified range, inclusive, with
-    /// the `offset` and `limit` query parameters.
+    /// Limits the result to the rows from `low` to `high`, inclusive and
+    /// counted from 0, with the `offset` and `limit` query parameters.
     ///
     /// If `high` is below `low`, this sends `limit=0` and PostgREST rejects
     /// the request (`416`, `PGRST103`).
@@ -524,14 +576,43 @@ impl Builder {
     ///     .range(1, 4);
     /// ```
     pub fn range(mut self, low: usize, high: usize) -> Self {
+        self.set_range(None, low, high);
+        self
+    }
+
+    /// Limits the rows of the referenced (embedded) `table` to the rows from
+    /// `low` to `high`, like [`Builder::range`] for the main table.
+    ///
+    /// If `high` is below `low`, each embedded list is empty: PostgREST
+    /// does not reject the request as it does for the main table.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("countries")
+    ///     .select("name, cities(name)")
+    ///     .referenced_range("cities", 0, 9);
+    /// ```
+    pub fn referenced_range<T>(mut self, table: T, low: usize, high: usize) -> Self
+    where
+        T: AsRef<str>,
+    {
+        self.set_range(Some(table.as_ref()), low, high);
+        self
+    }
+
+    fn set_range(&mut self, table: Option<&str>, low: usize, high: usize) {
         let count = if high < low {
             0
         } else {
             (high - low).saturating_add(1)
         };
-        self.set_query("offset", low);
-        self.set_query("limit", count);
-        self
+        self.set_query(&param_key(table, "offset"), low);
+        self.set_query(&param_key(table, "limit"), count);
     }
 
     fn count(mut self, method: &'static str) -> Self {
@@ -1185,23 +1266,26 @@ mod tests {
     }
 
     #[test]
-    fn order_assert_query() {
-        let builder = table_builder().order("id");
-        assert!(
-            builder
-                .queries
-                .contains(&("order".to_string(), "id".to_string()))
-        );
+    fn order_defaults_to_ascending() {
+        let builder = table_builder().order("id", OrderOptions::default());
+        assert_eq!(query_values(&builder, "order"), ["id.asc"]);
     }
 
     #[test]
-    fn order_with_options_assert_query() {
-        let builder = table_builder().order_with_options("name", Some("cities"), true, false);
-        assert!(
-            builder
-                .queries
-                .contains(&("cities.order".to_string(), "name.asc.nullslast".to_string()))
-        );
+    fn order_options_set_direction_and_nulls() {
+        let cases = [
+            (OrderOptions::default().descending(), "name.desc"),
+            (OrderOptions::default().nulls_first(), "name.asc.nullsfirst"),
+            (
+                OrderOptions::default().descending().nulls_last(),
+                "name.desc.nullslast",
+            ),
+            (OrderOptions::default().descending().ascending(), "name.asc"),
+        ];
+        for (options, term) in cases {
+            let builder = table_builder().order("name", options);
+            assert_eq!(query_values(&builder, "order"), [term]);
+        }
     }
 
     fn query_values<'a>(builder: &'a Builder, key: &str) -> Vec<&'a str> {
@@ -1214,44 +1298,24 @@ mod tests {
     }
 
     #[test]
-    fn chained_order_with_options_merges_into_one_param() {
-        let builder = table_builder()
-            .order_with_options("name", None::<String>, true, false)
-            .order_with_options("age", None::<String>, false, true);
-        assert_eq!(
-            query_values(&builder, "order"),
-            ["name.asc.nullslast,age.desc.nullsfirst"]
-        );
-    }
-
-    #[test]
-    fn chained_foreign_order_with_options_merges_into_one_param() {
-        let builder = table_builder()
-            .order_with_options("name", Some("cities"), true, false)
-            .order_with_options("id", Some("cities"), false, false)
-            .order_with_options("code", None::<String>, true, true);
-        assert_eq!(
-            query_values(&builder, "cities.order"),
-            ["name.asc.nullslast,id.desc.nullslast"]
-        );
-        assert_eq!(query_values(&builder, "order"), ["code.asc.nullsfirst"]);
-    }
-
-    #[test]
     fn chained_order_merges_into_one_param() {
-        let builder = table_builder().order("name.asc").order("id.desc");
-        assert_eq!(query_values(&builder, "order"), ["name.asc,id.desc"]);
+        let builder = table_builder()
+            .order("name", OrderOptions::default())
+            .order("age", OrderOptions::default().descending().nulls_first());
+        assert_eq!(
+            query_values(&builder, "order"),
+            ["name.asc,age.desc.nullsfirst"]
+        );
     }
 
     #[test]
-    fn order_after_order_with_options_merges_into_one_param() {
+    fn referenced_order_uses_its_own_param() {
         let builder = table_builder()
-            .order_with_options("name", None::<String>, true, false)
-            .order("id.desc");
-        assert_eq!(
-            query_values(&builder, "order"),
-            ["name.asc.nullslast,id.desc"]
-        );
+            .referenced_order("cities", "name", OrderOptions::default())
+            .order("code", OrderOptions::default())
+            .referenced_order("cities", "id", OrderOptions::default().descending());
+        assert_eq!(query_values(&builder, "cities.order"), ["name.asc,id.desc"]);
+        assert_eq!(query_values(&builder, "order"), ["code.asc"]);
     }
 
     #[test]
@@ -1273,11 +1337,33 @@ mod tests {
     }
 
     #[test]
-    fn foreign_table_limit_assert_query() {
+    fn later_referenced_limit_replaces_earlier_one() {
         let builder = table_builder()
-            .foreign_table_limit(20, "some_table")
-            .foreign_table_limit(5, "some_table");
-        assert_eq!(query_values(&builder, "some_table.limit"), ["5"]);
+            .referenced_limit("cities", 20)
+            .referenced_limit("cities", 5)
+            .limit(3);
+        assert_eq!(query_values(&builder, "cities.limit"), ["5"]);
+        assert_eq!(query_values(&builder, "limit"), ["3"]);
+    }
+
+    #[test]
+    fn empty_referenced_table_means_the_main_table() {
+        let builder = table_builder()
+            .referenced_order("", "id", OrderOptions::default())
+            .referenced_limit("", 5);
+        assert_eq!(query_values(&builder, "order"), ["id.asc"]);
+        assert_eq!(query_values(&builder, "limit"), ["5"]);
+    }
+
+    #[test]
+    fn referenced_range_sets_the_table_offset_and_limit() {
+        let builder = table_builder()
+            .referenced_range("cities", 10, 19)
+            .range(0, 4);
+        assert_eq!(query_values(&builder, "cities.offset"), ["10"]);
+        assert_eq!(query_values(&builder, "cities.limit"), ["10"]);
+        assert_eq!(query_values(&builder, "offset"), ["0"]);
+        assert_eq!(query_values(&builder, "limit"), ["5"]);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use postgrest::{Builder, ExplainOptions, PlanFormat, Postgrest, PostgrestError};
+use postgrest::{Builder, ExplainOptions, OrderOptions, PlanFormat, Postgrest, PostgrestError};
 use reqwest::{Client, header::HeaderMap};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::any};
 
@@ -138,10 +138,11 @@ async fn read_modifiers_build_the_query() {
         client
             .from("users")
             .select("id,name")
-            .order("id")
-            .order_with_options("name", None::<&str>, false, true)
-            .order_with_options("created_at", Some("posts"), true, false)
-            .foreign_table_limit(5, "posts")
+            .order("id", OrderOptions::default())
+            .order("name", OrderOptions::default().descending().nulls_first())
+            .referenced_order("posts", "created_at", OrderOptions::default().nulls_last())
+            .referenced_limit("posts", 5)
+            .referenced_range("comments", 0, 2)
             .range(10, 19)
     })
     .await;
@@ -150,9 +151,11 @@ async fn read_modifiers_build_the_query() {
         &request,
         &[
             ("select", "id,name"),
-            ("order", "id,name.desc.nullsfirst"),
+            ("order", "id.asc,name.desc.nullsfirst"),
             ("posts.order", "created_at.asc.nullslast"),
             ("posts.limit", "5"),
+            ("comments.offset", "0"),
+            ("comments.limit", "3"),
             ("offset", "10"),
             ("limit", "10"),
         ],

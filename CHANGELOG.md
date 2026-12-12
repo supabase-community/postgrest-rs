@@ -69,6 +69,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns `PostgrestError::Serialize` naming the `_raw` method to use. `Builder::build()` returns a
   `Result`. `Builder::rpc()` and `From<serde_json::Error> for PostgrestError`
   are removed.
+- Ordering takes `OrderOptions`
+  ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)):
+  `order("name", OrderOptions::default().descending().nulls_last())`
+  replaces both `order("name.desc.nullslast")` and
+  `order_with_options(..)`. One call orders by one column; chain calls to
+  order by several. Options for an embedded table moved to their own
+  methods, with the table name first:
+
+  | 1.x | 2.0 |
+  | --- | --- |
+  | `order("a,b.desc")` | `order("a", OrderOptions::default()).order("b", OrderOptions::default().descending())` |
+  | `order_with_options(col, Some(table), asc, nulls_first)` | `referenced_order(table, col, options)` |
+  | `foreign_table_limit(n, table)` | `referenced_limit(table, n)` |
 
 ### Added
 
@@ -83,10 +96,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for timeouts, proxies, TLS roots or a shared connection pool
   ([#86](https://github.com/supabase-community/postgrest-rs/issues/86)).
   `postgrest::reqwest` re-exports the reqwest version the crate uses.
+- `referenced_range(table, low, high)` pages the rows of an embedded table
+  ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)).
 
 ### Fixed
 
-- `order_with_options()` and chained `order()` calls build one `order`
+- Chained `order()` calls build one `order`
   parameter instead of duplicates
   ([#73](https://github.com/supabase-community/postgrest-rs/issues/73)).
 - The `Prefer` header parts (`return`, `resolution`, `count`) no longer
