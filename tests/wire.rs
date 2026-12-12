@@ -5,6 +5,8 @@
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use postgrest::{Builder, ExplainOptions, PlanFormat, Postgrest, PostgrestError};
 use reqwest::{Client, header::HeaderMap};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::any};
@@ -49,7 +51,7 @@ async fn sent(make: impl FnOnce(Postgrest) -> Builder) -> Request {
 async fn sent_with(http: Client, make: impl FnOnce(Postgrest) -> Builder) -> Request {
     let server = server().await;
     make(Postgrest::with_client(server.uri(), http))
-        .execute()
+        .send()
         .await
         .expect("request is sent");
     received(&server).await
@@ -238,7 +240,7 @@ async fn reserved_characters_in_values_are_percent_encoded() {
 
 #[tokio::test]
 async fn insert_posts_the_body() {
-    let request = sent(|client| client.from("users").insert(r#"{"id":1}"#)).await;
+    let request = sent(|client| client.from("users").insert_raw(r#"{"id":1}"#)).await;
 
     assert_eq!(request.method.as_str(), "POST");
     assert_eq!(header(&request, "content-type"), Some("application/json"));
@@ -248,7 +250,13 @@ async fn insert_posts_the_body() {
 
 #[tokio::test]
 async fn upsert_merges_duplicates_on_conflict() {
-    let request = sent(|client| client.from("users").upsert(r#"{"id":1}"#).on_conflict("id")).await;
+    let request = sent(|client| {
+        client
+            .from("users")
+            .upsert_raw(r#"{"id":1}"#)
+            .on_conflict("id")
+    })
+    .await;
 
     assert_eq!(request.method.as_str(), "POST");
     assert_eq!(header(&request, "content-type"), Some("application/json"));
@@ -262,7 +270,7 @@ async fn upsert_merges_duplicates_on_conflict() {
 
 #[tokio::test]
 async fn update_patches_the_body() {
-    let request = sent(|client| client.from("users").eq("id", "1").update(r#"{"a":2}"#)).await;
+    let request = sent(|client| client.from("users").eq("id", "1").update_raw(r#"{"a":2}"#)).await;
 
     assert_eq!(request.method.as_str(), "PATCH");
     assert_eq!(header(&request, "content-type"), Some("application/json"));
@@ -299,7 +307,7 @@ async fn count_methods_set_prefer_count() {
 
 #[tokio::test]
 async fn count_joins_the_other_prefer_parts() {
-    let request = sent(|client| client.from("users").insert("{}").exact_count()).await;
+    let request = sent(|client| client.from("users").insert_raw("{}").exact_count()).await;
 
     assert_eq!(
         header(&request, "prefer"),
@@ -344,7 +352,7 @@ async fn explain_with_options_sets_accept() {
 
 #[tokio::test]
 async fn rpc_posts_the_params() {
-    let request = sent(|client| client.rpc("add", r#"{"a":1,"b":2}"#)).await;
+    let request = sent(|client| client.rpc_raw("add", r#"{"a":1,"b":2}"#)).await;
 
     assert_eq!(request.method.as_str(), "POST");
     assert_eq!(request.url.path(), "/rpc/add");
@@ -354,15 +362,16 @@ async fn rpc_posts_the_params() {
 }
 
 #[tokio::test]
-async fn builder_new_with_rpc_and_build() {
+async fn builder_new_and_build() {
     let server = server().await;
     let mut headers = HeaderMap::new();
     headers.insert("apikey", "anon-key".parse().unwrap());
     let url = format!("{}/rpc/add/", server.uri());
 
     Builder::new(url, Some("personal".to_string()), headers, Client::new())
-        .rpc("{}")
+        .insert_raw("{}")
         .build()
+        .expect("request is built")
         .send()
         .await
         .expect("request is sent");
@@ -398,7 +407,7 @@ async fn with_client_timeout_applies() {
 
     let error = Postgrest::with_client(server.uri(), http)
         .from("users")
-        .execute()
+        .send()
         .await
         .expect_err("the request times out");
 
@@ -415,8 +424,8 @@ async fn execute_turns_an_error_status_into_an_api_error() {
 
     let result = Postgrest::new(server.uri())
         .from("users")
-        .insert("{}")
-        .execute()
+        .insert_raw("{}")
+        .execute_raw()
         .await;
 
     let error = result.unwrap_err();
@@ -439,74 +448,124 @@ async fn send_returns_an_error_status_as_a_response() {
     assert_eq!(resp.status().as_u16(), 409);
 }
 
-#[cfg(feature = "serde")]
-mod typed {
-    use super::*;
-    use ::serde::{Deserialize, Serialize};
+#[derive(Serialize)]
+struct NewUser {
+    name: &'static str,
+}
 
-    #[derive(Serialize)]
-    struct NewUser {
-        name: &'static str,
+#[derive(Deserialize, Debug, PartialEq)]
+struct User {
+    name: String,
+}
+
+#[tokio::test]
+async fn json_bodies_are_serialized() {
+    let user = NewUser { name: "ann" };
+    type Make = fn(Builder, &NewUser) -> Builder;
+    let cases: [(&str, &str, Make); 3] = [
+        ("POST", "return=representation", Builder::insert::<NewUser>),
+        (
+            "POST",
+            "return=representation,resolution=merge-duplicates",
+            Builder::upsert::<NewUser>,
+        ),
+        ("PATCH", "return=representation", Builder::update::<NewUser>),
+    ];
+    for (method, prefer, make) in cases {
+        let request = sent(|client| make(client.from("users"), &user)).await;
+        assert_eq!(request.method.as_str(), method);
+        assert_eq!(header(&request, "prefer"), Some(prefer));
+        assert_eq!(header(&request, "content-type"), Some("application/json"));
+        assert_eq!(body(&request), r#"{"name":"ann"}"#);
     }
+}
 
-    #[derive(Deserialize, Debug, PartialEq)]
-    struct User {
-        name: String,
+#[tokio::test]
+async fn a_body_that_cannot_be_serialized_is_an_error_before_sending() {
+    let server = server().await;
+    // JSON object keys must be strings.
+    let body = std::collections::BTreeMap::from([((1, 2), 3)]);
+
+    let result = Postgrest::new(server.uri())
+        .from("users")
+        .insert(&body)
+        .execute::<Vec<User>>()
+        .await;
+
+    assert!(
+        matches!(result, Err(PostgrestError::Serialize(_))),
+        "{result:?}"
+    );
+    let requests = server.received_requests().await.expect("recording is on");
+    assert!(requests.is_empty(), "nothing is sent");
+}
+
+#[tokio::test]
+async fn a_string_body_is_an_error() {
+    for make in [
+        |c: Postgrest| c.from("users").insert(r#"[{"id":1}]"#),
+        |c: Postgrest| c.from("users").upsert(r#"{"id":1}"#),
+        |c: Postgrest| c.from("users").update(&String::from("{}")),
+        |c: Postgrest| c.rpc("add", r#"{"a":1}"#),
+    ] {
+        let result = make(Postgrest::new("http://localhost:1")).build();
+        let Err(PostgrestError::Serialize(error)) = result else {
+            panic!("expected a serialization error, got {result:?}");
+        };
+        assert!(error.to_string().contains("insert_raw"), "{error}");
     }
+}
 
-    #[tokio::test]
-    async fn json_bodies_are_serialized() {
-        let user = NewUser { name: "ann" };
-        type Make = fn(Builder, &NewUser) -> Result<Builder, serde_json::Error>;
-        let cases: [(&str, &str, Make); 3] = [
-            (
-                "POST",
-                "return=representation",
-                Builder::insert_json::<NewUser>,
-            ),
-            (
-                "POST",
-                "return=representation,resolution=merge-duplicates",
-                Builder::upsert_json::<NewUser>,
-            ),
-            (
-                "PATCH",
-                "return=representation",
-                Builder::update_json::<NewUser>,
-            ),
-        ];
-        for (method, prefer, make) in cases {
-            let request = sent(|client| make(client.from("users"), &user).unwrap()).await;
-            assert_eq!(request.method.as_str(), method);
-            assert_eq!(header(&request, "prefer"), Some(prefer));
-            assert_eq!(header(&request, "content-type"), Some("application/json"));
-            assert_eq!(body(&request), r#"{"name":"ann"}"#);
-        }
-    }
+#[tokio::test]
+async fn delete_drops_an_earlier_body() {
+    let request = sent(|client| client.from("users").insert_raw("{}").delete()).await;
 
-    #[tokio::test]
-    async fn rpc_json_serializes_the_params() {
-        let request = sent(|client| client.rpc_json("add", &[1, 2]).unwrap()).await;
+    assert_eq!(request.method.as_str(), "DELETE");
+    assert_eq!(body(&request), "");
+}
 
-        assert_eq!(request.method.as_str(), "POST");
-        assert_eq!(request.url.path(), "/rpc/add");
-        assert_eq!(body(&request), "[1,2]");
-    }
+#[tokio::test]
+async fn a_later_body_replaces_a_body_that_cannot_be_serialized() {
+    let bad = std::collections::BTreeMap::from([((1, 2), 3)]);
+    let request = sent(|client| client.from("users").insert(&bad).insert_raw("{}")).await;
 
-    #[tokio::test]
-    async fn execute_json_sends_the_request_and_parses_the_response() {
-        let server = server_with_body(r#"[{"name":"ann"}]"#).await;
+    assert_eq!(body(&request), "{}");
+}
 
-        let users: Vec<User> = Postgrest::new(server.uri())
-            .from("users")
-            .select("name")
-            .execute_json()
-            .await
-            .unwrap();
-        let request = received(&server).await;
+#[tokio::test]
+async fn execute_reads_an_empty_body_as_null() {
+    let server = server_with_body("").await;
 
-        assert_eq!(users, [User { name: "ann".into() }]);
-        assert_eq!(request.method.as_str(), "GET");
-        assert_query(&request, &[("select", "name")]);
-    }
+    Postgrest::new(server.uri())
+        .from("users")
+        .delete()
+        .execute::<()>()
+        .await
+        .expect("an empty body is ()");
+}
+
+#[tokio::test]
+async fn rpc_serializes_the_params() {
+    let request = sent(|client| client.rpc("add", &[1, 2])).await;
+
+    assert_eq!(request.method.as_str(), "POST");
+    assert_eq!(request.url.path(), "/rpc/add");
+    assert_eq!(body(&request), "[1,2]");
+}
+
+#[tokio::test]
+async fn execute_sends_the_request_and_parses_the_response() {
+    let server = server_with_body(r#"[{"name":"ann"}]"#).await;
+
+    let users: Vec<User> = Postgrest::new(server.uri())
+        .from("users")
+        .select("name")
+        .execute()
+        .await
+        .unwrap();
+    let request = received(&server).await;
+
+    assert_eq!(users, [User { name: "ann".into() }]);
+    assert_eq!(request.method.as_str(), "GET");
+    assert_query(&request, &[("select", "name")]);
 }

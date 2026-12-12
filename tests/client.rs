@@ -14,7 +14,7 @@ async fn basic_data() -> Result<(), Box<dyn Error>> {
         .from("users")
         .select("username")
         .eq("status", "OFFLINE")
-        .execute()
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -31,7 +31,7 @@ async fn special_characters_eq() -> Result<(), Box<dyn Error>> {
         .from("users")
         .select("username")
         .eq("username", "ihave.special,c:haracter(s)")
-        .execute()
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -49,7 +49,7 @@ async fn special_characters_neq() -> Result<(), Box<dyn Error>> {
         .select("username")
         .neq("username", "ihave.special,c:haracter(s)")
         .and("catchphrase.eq.fat bat")
-        .execute()
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -66,7 +66,7 @@ async fn relational_join() -> Result<(), Box<dyn Error>> {
         .from("channels")
         .select("slug, messages(message)")
         .eq("slug", "public")
-        .execute()
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -82,8 +82,8 @@ async fn insert() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let resp = client
         .from("messages")
-        .insert(r#"[{"message": "Test message 0", "channel_id": 1, "username": "kiwicopple"}]"#)
-        .execute()
+        .insert_raw(r#"[{"message": "Test message 0", "channel_id": 1, "username": "kiwicopple"}]"#)
+        .execute_raw()
         .await?;
     let status = resp.status();
 
@@ -97,11 +97,11 @@ async fn upsert() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let resp = client
         .from("users")
-        .upsert(
+        .upsert_raw(
             r#"[{"username": "dragarcia", "status": "OFFLINE"},
                 {"username": "supabot2", "status": "ONLINE"}]"#,
         )
-        .execute()
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -117,9 +117,9 @@ async fn upsert_existing() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let resp = client
         .from("users")
-        .upsert(r#"{"username": "dragarcia", "status": "ONLINE"}"#)
+        .upsert_raw(r#"{"username": "dragarcia", "status": "ONLINE"}"#)
         .on_conflict("username")
-        .execute()
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -135,8 +135,8 @@ async fn upsert_nonexisting() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let resp = client
         .from("users")
-        .upsert(r#"{"username": "supabot3", "status": "ONLINE"}"#)
-        .execute()
+        .upsert_raw(r#"{"username": "supabot3", "status": "ONLINE"}"#)
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -153,8 +153,8 @@ async fn update() -> Result<(), Box<dyn Error>> {
     let resp = client
         .from("users")
         .eq("status", "ONLINE")
-        .update(r#"{"status": "ONLINE"}"#)
-        .execute()
+        .update_raw(r#"{"status": "ONLINE"}"#)
+        .execute_raw()
         .await?;
     let status = resp.status();
     let body = resp.text().await?;
@@ -173,7 +173,7 @@ async fn delete() -> Result<(), Box<dyn Error>> {
         .from("messages")
         .neq("username", "supabot")
         .delete()
-        .execute()
+        .execute_raw()
         .await?;
     let status = resp.status();
 
@@ -186,8 +186,8 @@ async fn delete() -> Result<(), Box<dyn Error>> {
 async fn rpc() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let resp = client
-        .rpc("get_status", r#"{"name_param": "leroyjenkins"}"#)
-        .execute()
+        .rpc_raw("get_status", r#"{"name_param": "leroyjenkins"}"#)
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -205,7 +205,7 @@ async fn csv_response() -> Result<(), Box<dyn Error>> {
         .select("username")
         .eq("username", "kiwicopple")
         .csv()
-        .execute()
+        .execute_raw()
         .await?;
     assert!(resp.status().is_success());
     assert!(
@@ -226,7 +226,7 @@ async fn explain_plan() -> Result<(), Box<dyn Error>> {
         .from("users")
         .select("username")
         .explain()
-        .execute()
+        .execute_raw()
         .await?;
     assert!(resp.status().is_success(), "status {}", resp.status());
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
@@ -244,7 +244,7 @@ async fn chained_order_with_options() -> Result<(), Box<dyn Error>> {
         .eq("username", "supabot")
         .order_with_options("username", None::<&str>, true, false)
         .order_with_options("id", None::<&str>, false, false)
-        .execute()
+        .execute_raw()
         .await?;
     assert!(resp.status().is_success(), "status {}", resp.status());
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
@@ -260,9 +260,9 @@ async fn insert_with_count_keeps_representation() -> Result<(), Box<dyn Error>> 
     let client = Postgrest::new(REST_URL);
     let resp = client
         .from("messages")
-        .insert(r#"[{"message": "counted", "channel_id": 1, "username": "kiwicopple"}]"#)
+        .insert_raw(r#"[{"message": "counted", "channel_id": 1, "username": "kiwicopple"}]"#)
         .exact_count()
-        .execute()
+        .execute_raw()
         .await?;
     assert_eq!(resp.status().as_u16(), 201);
     assert_eq!(resp.headers()["content-range"], "*/1");
@@ -281,7 +281,7 @@ async fn select_with_count_returns_all_rows() -> Result<(), Box<dyn Error>> {
         .select("slug")
         .order("id")
         .exact_count()
-        .execute()
+        .execute_raw()
         .await?;
     assert_eq!(resp.status().as_u16(), 200);
     assert_eq!(resp.headers()["content-range"], "0-1/2");
@@ -301,7 +301,7 @@ async fn select_with_limit_and_count() -> Result<(), Box<dyn Error>> {
         .order("id")
         .limit(1)
         .exact_count()
-        .execute()
+        .execute_raw()
         .await?;
     assert!(resp.status().is_success(), "status {}", resp.status());
     assert_eq!(resp.headers()["content-range"], "0-0/2");
@@ -318,9 +318,9 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
     let update = client
         .from("messages")
         .eq("message", "no such message")
-        .update(r#"{"message": "still none"}"#)
+        .update_raw(r#"{"message": "still none"}"#)
         .exact_count()
-        .execute()
+        .execute_raw()
         .await?;
     assert_eq!(update.status().as_u16(), 200, "update");
     assert_eq!(update.headers()["content-range"], "*/0");
@@ -330,7 +330,7 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
         .eq("message", "no such message")
         .delete()
         .exact_count()
-        .execute()
+        .execute_raw()
         .await?;
     assert_eq!(delete.status().as_u16(), 200, "delete");
     assert_eq!(delete.headers()["content-range"], "*/0");
@@ -345,7 +345,7 @@ async fn limit_zero_returns_no_rows() -> Result<(), Box<dyn Error>> {
         .from("channels")
         .select("slug")
         .limit(0)
-        .execute()
+        .execute_raw()
         .await?;
     assert_eq!(resp.status().as_u16(), 200);
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
@@ -363,7 +363,7 @@ async fn range_returns_rows_in_range() -> Result<(), Box<dyn Error>> {
         .select("slug")
         .order("id")
         .range(1, 1)
-        .execute()
+        .execute_raw()
         .await?;
     assert_eq!(resp.status().as_u16(), 200);
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
@@ -379,7 +379,7 @@ async fn invalid_auth_token_is_an_execute_error() {
     let result = Postgrest::new(REST_URL)
         .from("users")
         .auth("bad\ntoken")
-        .execute()
+        .execute_raw()
         .await;
 
     assert!(
@@ -395,8 +395,8 @@ async fn in_filter_with_reserved_characters() -> Result<(), Box<dyn Error>> {
     let row = serde_json::json!([{ "username": QUOTED_USER, "status": "ONLINE" }]);
     let upsert = client
         .from("users")
-        .upsert(row.to_string())
-        .execute()
+        .upsert_raw(row.to_string())
+        .execute_raw()
         .await?;
     assert!(upsert.status().is_success(), "upsert {}", upsert.status());
 
@@ -407,7 +407,7 @@ async fn in_filter_with_reserved_characters() -> Result<(), Box<dyn Error>> {
             "username",
             ["ihave.special,c:haracter(s)", "supabot", QUOTED_USER],
         )
-        .execute()
+        .execute_raw()
         .await?;
     assert_eq!(resp.status().as_u16(), 200);
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
@@ -433,7 +433,7 @@ async fn base_url_with_trailing_slash() -> Result<(), Box<dyn Error>> {
         .from("users")
         .select("username")
         .eq("username", "supabot")
-        .execute()
+        .execute_raw()
         .await?;
     assert_eq!(resp.status().as_u16(), 200);
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;

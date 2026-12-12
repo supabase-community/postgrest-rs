@@ -1,4 +1,6 @@
-use std::fmt;
+use std::{fmt, sync::Arc};
+
+use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{ApiError, PostgrestError};
 use reqwest::{
@@ -60,7 +62,9 @@ impl Headers {
 }
 
 /// Builds one request: filters, modifiers and the body. Send it with
-/// [`Builder::execute`], or get the `reqwest` request with [`Builder::build`].
+/// [`Builder::execute`] to get a typed result, with [`Builder::execute_raw`]
+/// or [`Builder::send`] to get the response, or get the `reqwest` request with
+/// [`Builder::build`].
 #[derive(Clone, Debug)]
 pub struct Builder {
     method: Method,
@@ -70,8 +74,9 @@ pub struct Builder {
     pub(crate) queries: Vec<(String, String)>,
     headers: Headers,
     prefer: Prefer,
-    body: Option<String>,
-    is_rpc: bool,
+    /// The JSON body, or the error from serializing a typed body, which
+    /// `build` returns.
+    body: Option<Result<String, Arc<serde_json::Error>>>,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
@@ -202,7 +207,6 @@ impl Builder {
             headers,
             prefer: Prefer::default(),
             body: None,
-            is_rpc: false,
             client,
         };
         builder
@@ -252,7 +256,7 @@ impl Builder {
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let resp = client
+    /// let rows: Vec<serde_json::Value> = client
     ///     .from("table")
     ///     .select("*")
     ///     .execute()
@@ -267,7 +271,7 @@ impl Builder {
     /// # use postgrest::Postgrest;
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// # let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let resp = client
+    /// let rows: Vec<serde_json::Value> = client
     ///     .from("users")
     ///     .select("name:very_very_long_column_name")
     ///     .execute()
@@ -282,7 +286,7 @@ impl Builder {
     /// # use postgrest::Postgrest;
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// # let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let resp = client
+    /// let rows: Vec<serde_json::Value> = client
     ///     .from("users")
     ///     .select("age::text")
     ///     .execute()
@@ -297,7 +301,7 @@ impl Builder {
     /// # use postgrest::Postgrest;
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// # let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let resp = client
+    /// let rows: Vec<serde_json::Value> = client
     ///     .from("users")
     ///     .select("id,json_data->phones->0->>number")
     ///     .execute()
@@ -313,7 +317,7 @@ impl Builder {
     /// # use postgrest::Postgrest;
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// # let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let resp = client
+    /// let rows: Vec<serde_json::Value> = client
     ///     .from("users")
     ///     .select("*,tweets(*)")
     ///     .execute()
@@ -672,7 +676,35 @@ impl Builder {
         self
     }
 
-    /// Performs an INSERT of the `body` (in JSON) into the table.
+    /// Performs an INSERT of a serializable `body` into the table: one row,
+    /// or a slice or `Vec` of rows.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde::Serialize;
+    ///
+    /// #[derive(Serialize)]
+    /// struct User<'a> {
+    ///     username: &'a str,
+    ///     status: &'a str,
+    /// }
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client.from("users").insert(&[
+    ///     User { username: "soedirgo", status: "online" },
+    ///     User { username: "jose", status: "offline" },
+    /// ]);
+    /// ```
+    pub fn insert<T>(self, body: &T) -> Self
+    where
+        T: Serialize + ?Sized,
+    {
+        self.mutation(Method::POST, None).json_body(body)
+    }
+
+    /// Performs an INSERT of the `body`, a JSON string, into the table.
     ///
     /// # Example
     ///
@@ -682,21 +714,18 @@ impl Builder {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// client
     ///     .from("users")
-    ///     .insert(r#"[{ "username": "soedirgo", "status": "online" },
-    ///                 { "username": "jose", "status": "offline" }]"#);
+    ///     .insert_raw(r#"[{ "username": "soedirgo", "status": "online" },
+    ///                     { "username": "jose", "status": "offline" }]"#);
     /// ```
-    pub fn insert<T>(mut self, body: T) -> Self
+    pub fn insert_raw<T>(self, body: T) -> Self
     where
         T: Into<String>,
     {
-        self.method = Method::POST;
-        self.prefer.return_ = Some("representation");
-        self.prefer.resolution = None;
-        self.body = Some(body.into());
-        self
+        self.mutation(Method::POST, None).raw_body(body)
     }
 
-    /// Performs an upsert of the `body` (in JSON) into the table.
+    /// Performs an upsert of a serializable `body` into the table: the rows
+    /// that conflict with an existing row update it. See [`Builder::insert`].
     ///
     /// # Note
     ///
@@ -707,22 +736,41 @@ impl Builder {
     ///
     /// ```
     /// use postgrest::Postgrest;
+    /// use serde_json::json;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// client
     ///     .from("users")
-    ///     .upsert(r#"[{ "username": "soedirgo", "status": "online" },
-    ///                 { "username": "jose", "status": "offline" }]"#);
+    ///     .upsert(&json!([{ "username": "soedirgo", "status": "online" }]));
     /// ```
-    pub fn upsert<T>(mut self, body: T) -> Self
+    pub fn upsert<T>(self, body: &T) -> Self
+    where
+        T: Serialize + ?Sized,
+    {
+        self.mutation(Method::POST, Some("merge-duplicates"))
+            .json_body(body)
+    }
+
+    /// Performs an upsert of the `body`, a JSON string, into the table. See
+    /// [`Builder::upsert`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .upsert_raw(r#"[{ "username": "soedirgo", "status": "online" },
+    ///                     { "username": "jose", "status": "offline" }]"#);
+    /// ```
+    pub fn upsert_raw<T>(self, body: T) -> Self
     where
         T: Into<String>,
     {
-        self.method = Method::POST;
-        self.prefer.return_ = Some("representation");
-        self.prefer.resolution = Some("merge-duplicates");
-        self.body = Some(body.into());
-        self
+        self.mutation(Method::POST, Some("merge-duplicates"))
+            .raw_body(body)
     }
 
     /// Resolve upsert conflicts on unique columns other than the primary key.
@@ -744,8 +792,8 @@ impl Builder {
     /// // but have a unique index on `username`.
     /// client
     ///     .from("users")
-    ///     .upsert(r#"[{ "username": "soedirgo", "status": "online" },
-    ///                 { "username": "jose", "status": "offline" }]"#)
+    ///     .upsert_raw(r#"[{ "username": "soedirgo", "status": "online" },
+    ///                     { "username": "jose", "status": "offline" }]"#)
     ///     .on_conflict("username");
     /// ```
     pub fn on_conflict<T>(mut self, columns: T) -> Self
@@ -757,7 +805,28 @@ impl Builder {
         self
     }
 
-    /// Performs an UPDATE using the `body` (in JSON) on the table.
+    /// Performs an UPDATE using a serializable `body` on the table.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .eq("username", "soedirgo")
+    ///     .update(&json!({ "status": "offline" }));
+    /// ```
+    pub fn update<T>(self, body: &T) -> Self
+    where
+        T: Serialize + ?Sized,
+    {
+        self.mutation(Method::PATCH, None).json_body(body)
+    }
+
+    /// Performs an UPDATE using the `body`, a JSON string, on the table.
     ///
     /// # Example
     ///
@@ -768,17 +837,13 @@ impl Builder {
     /// client
     ///     .from("users")
     ///     .eq("username", "soedirgo")
-    ///     .update(r#"{ "status": "offline" }"#);
+    ///     .update_raw(r#"{ "status": "offline" }"#);
     /// ```
-    pub fn update<T>(mut self, body: T) -> Self
+    pub fn update_raw<T>(self, body: T) -> Self
     where
         T: Into<String>,
     {
-        self.method = Method::PATCH;
-        self.prefer.return_ = Some("representation");
-        self.prefer.resolution = None;
-        self.body = Some(body.into());
-        self
+        self.mutation(Method::PATCH, None).raw_body(body)
     }
 
     /// Performs a DELETE on the table.
@@ -795,26 +860,64 @@ impl Builder {
     ///     .delete();
     /// ```
     pub fn delete(mut self) -> Self {
-        self.method = Method::DELETE;
+        self.body = None;
+        self.mutation(Method::DELETE, None)
+    }
+
+    /// Sets the method of a write, which returns the written rows.
+    fn mutation(mut self, method: Method, resolution: Option<&'static str>) -> Self {
+        self.method = method;
         self.prefer.return_ = Some("representation");
-        self.prefer.resolution = None;
+        self.prefer.resolution = resolution;
         self
     }
 
-    /// Performs a stored procedure call. This should only be used through the
-    /// `rpc()` method in `Postgrest`.
-    pub fn rpc<T>(mut self, params: T) -> Self
+    /// Sets the body to `body` serialized as JSON, or keeps the error for
+    /// `build`.
+    pub(crate) fn json_body<T>(mut self, body: &T) -> Self
     where
-        T: Into<String>,
+        T: Serialize + ?Sized,
     {
-        self.method = Method::POST;
-        self.body = Some(params.into());
-        self.is_rpc = true;
+        let body = serde_json::to_string(body).and_then(|json| {
+            // A `&str` body is serialized as a JSON string, which is not a row
+            // or a set of parameters. It is almost always a JSON text that was
+            // meant for a `_raw` method, as in 1.x.
+            if json.starts_with('"') {
+                Err(serde::ser::Error::custom(
+                    "the body is a string, not rows or parameters; \
+                     for a JSON text, use insert_raw, upsert_raw, update_raw or rpc_raw",
+                ))
+            } else {
+                Ok(json)
+            }
+        });
+        self.body = Some(body.map_err(Arc::new));
         self
     }
 
-    /// Build the PostgREST request.
-    pub fn build(mut self) -> reqwest::RequestBuilder {
+    pub(crate) fn raw_body(mut self, body: impl Into<String>) -> Self {
+        self.body = Some(Ok(body.into()));
+        self
+    }
+
+    /// Starts a stored procedure call, a POST with the parameters as the
+    /// body.
+    pub(crate) fn rpc(mut self) -> Self {
+        self.method = Method::POST;
+        self
+    }
+
+    /// Builds the PostgREST request.
+    ///
+    /// This is an escape hatch to the underlying `reqwest` request, for
+    /// example to set a per-request timeout. Returns
+    /// [`PostgrestError::Serialize`] if a typed body cannot be serialized.
+    pub fn build(mut self) -> Result<RequestBuilder, PostgrestError> {
+        let body = self
+            .body
+            .transpose()
+            .map_err(PostgrestError::Serialize)?
+            .unwrap_or_default();
         if let Some(schema) = self.schema {
             let key = match self.method {
                 Method::GET | Method::HEAD => "Accept-Profile",
@@ -837,17 +940,81 @@ impl Builder {
             .client
             .request(self.method, self.url)
             .query(&self.queries)
-            .body(self.body.unwrap_or_default());
-        self.headers.apply(request)
+            .body(body);
+        Ok(self.headers.apply(request))
     }
 
-    /// Executes the PostgREST request.
+    /// Executes the PostgREST request and deserializes the JSON response body
+    /// into `T`.
     ///
-    /// A non-success status code (4xx or 5xx) is an error:
+    /// Use `Vec<T>` for most requests, `T` with [`Builder::single`], and
+    /// [`serde::de::IgnoredAny`] to ignore the body. An empty body
+    /// deserializes as JSON `null`.
+    ///
+    /// A typed body (from [`Builder::insert`], [`Builder::update`],
+    /// [`Builder::upsert`] or [`Postgrest::rpc`](crate::Postgrest::rpc)) that
+    /// cannot be serialized is [`PostgrestError::Serialize`], and nothing is
+    /// sent. A non-success status code (4xx or 5xx) is an error:
     /// [`PostgrestError::Api`] with PostgREST's `code`, `message`, `details`
-    /// and `hint` (see [`PostgrestError::api`]). To get the response as it
-    /// is, whatever its status, use [`Builder::send`].
-    pub async fn execute(self) -> Result<Response, PostgrestError> {
+    /// and `hint` (see [`PostgrestError::api`]). For a body that is not JSON,
+    /// such as [`Builder::csv`], use [`Builder::execute_raw`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde::Deserialize;
+    ///
+    /// #[derive(Deserialize)]
+    /// struct User {
+    ///     username: String,
+    /// }
+    ///
+    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let users: Vec<User> = client
+    ///     .from("users")
+    ///     .select("username")
+    ///     .execute()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn execute<T>(self) -> Result<T, PostgrestError>
+    where
+        T: DeserializeOwned,
+    {
+        let bytes = self.execute_raw().await?.bytes().await?;
+        let json: &[u8] = if bytes.is_empty() { b"null" } else { &bytes };
+        serde_json::from_slice(json).map_err(PostgrestError::Deserialize)
+    }
+
+    /// Executes the PostgREST request and returns the response, for a body
+    /// that is not JSON or that you want to read yourself.
+    ///
+    /// Like [`Builder::execute`], a non-success status code is
+    /// [`PostgrestError::Api`]. To get the response whatever its status, use
+    /// [`Builder::send`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let csv = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .csv()
+    ///     .execute_raw()
+    ///     .await?
+    ///     .text()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn execute_raw(self) -> Result<Response, PostgrestError> {
         let resp = self.send().await?;
         let status = resp.status();
         if status.is_success() {
@@ -860,9 +1027,10 @@ impl Builder {
 
     /// Sends the PostgREST request and returns the response as it is: a
     /// non-success status code is not an error. Use [`Builder::execute`]
-    /// to get PostgREST errors as [`PostgrestError::Api`].
-    pub async fn send(self) -> Result<Response, reqwest::Error> {
-        self.build().send().await
+    /// or [`Builder::execute_raw`] to get PostgREST errors as
+    /// [`PostgrestError::Api`].
+    pub async fn send(self) -> Result<Response, PostgrestError> {
+        Ok(self.build()?.send().await?)
     }
 }
 
@@ -895,7 +1063,11 @@ mod tests {
 
     #[test]
     fn invalid_auth_token_is_a_build_error() {
-        let result = table_builder().auth("s3cr3t\ntoken").build().build();
+        let result = table_builder()
+            .auth("s3cr3t\ntoken")
+            .build()
+            .unwrap()
+            .build();
         let error = result.unwrap_err();
         assert!(error.is_builder());
         // The error must not echo the secret token.
@@ -914,6 +1086,7 @@ mod tests {
             .auth("bad\ntoken")
             .auth("good")
             .build()
+            .unwrap()
             .build()
             .unwrap();
         assert_eq!(request.headers()["Authorization"], "Bearer good");
@@ -937,7 +1110,7 @@ mod tests {
             HeaderMap::new(),
             Client::new(),
         );
-        assert!(builder.build().build().unwrap_err().is_builder());
+        assert!(builder.build().unwrap().build().unwrap_err().is_builder());
     }
 
     #[test]
@@ -1102,7 +1275,7 @@ mod tests {
     #[test]
     fn limit_and_range_send_no_range_header() {
         for builder in [table_builder().limit(5), table_builder().range(1, 4)] {
-            let request = builder.build().build().unwrap();
+            let request = builder.build().unwrap().build().unwrap();
             assert!(request.headers().get("Range").is_none());
             assert!(request.headers().get("Range-Unit").is_none());
         }
@@ -1120,7 +1293,7 @@ mod tests {
 
     /// The `Prefer` header of the request that `builder` sends.
     fn sent_prefer(builder: Builder) -> Option<String> {
-        let request = builder.build().build().unwrap();
+        let request = builder.build().unwrap().build().unwrap();
         request
             .headers()
             .get("Prefer")
@@ -1134,7 +1307,7 @@ mod tests {
     #[test]
     fn upsert_assert_prefer_header() {
         assert_eq!(
-            sent_prefer(table_builder().upsert("ignored")).unwrap(),
+            sent_prefer(table_builder().upsert_raw("ignored")).unwrap(),
             "return=representation,resolution=merge-duplicates"
         );
     }
@@ -1148,12 +1321,12 @@ mod tests {
     fn count_keeps_write_prefer_parts_in_any_order() {
         type Step = fn(Builder) -> Builder;
         let writes: [(Step, &str); 4] = [
-            (|b| b.insert("{}"), "return=representation"),
+            (|b| b.insert_raw("{}"), "return=representation"),
             (
-                |b| b.upsert("{}"),
+                |b| b.upsert_raw("{}"),
                 "return=representation,resolution=merge-duplicates",
             ),
-            (|b| b.update("{}"), "return=representation"),
+            (|b| b.update_raw("{}"), "return=representation"),
             (Builder::delete, "return=representation"),
         ];
         let counts: [(Step, &str); 3] = [
@@ -1176,10 +1349,14 @@ mod tests {
     #[test]
     fn later_write_clears_upsert_resolution() {
         type Step = fn(Builder) -> Builder;
-        let writes: [Step; 3] = [|b| b.insert("{}"), |b| b.update("{}"), Builder::delete];
+        let writes: [Step; 3] = [
+            |b| b.insert_raw("{}"),
+            |b| b.update_raw("{}"),
+            Builder::delete,
+        ];
         for write in writes {
             assert_eq!(
-                sent_prefer(write(table_builder().upsert("{}"))).unwrap(),
+                sent_prefer(write(table_builder().upsert_raw("{}"))).unwrap(),
                 "return=representation"
             );
         }
@@ -1194,7 +1371,7 @@ mod tests {
             Builder::estimated_count,
         ];
         for count in counts {
-            let request = count(table_builder()).build().build().unwrap();
+            let request = count(table_builder()).build().unwrap().build().unwrap();
             assert!(request.headers().get("Range").is_none());
             assert!(request.headers().get("Range-Unit").is_none());
         }
@@ -1215,19 +1392,12 @@ mod tests {
     }
 
     #[test]
-    fn not_rpc_should_not_have_flag() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).select("ignored");
-        assert!(!builder.is_rpc);
-    }
-
-    #[test]
-    fn rpc_should_have_body_and_flag() {
-        let client = Client::new();
-        let builder =
-            Builder::new(RPC_URL, None, HeaderMap::new(), client).rpc("{\"a\": 1, \"b\": 2}");
-        assert_eq!(builder.body.unwrap(), "{\"a\": 1, \"b\": 2}");
-        assert!(builder.is_rpc);
+    fn rpc_posts_the_params() {
+        let builder = Builder::new(RPC_URL, None, HeaderMap::new(), Client::new())
+            .rpc()
+            .raw_body("{\"a\": 1, \"b\": 2}");
+        assert_eq!(builder.method, Method::POST);
+        assert_eq!(builder.body.unwrap().unwrap(), "{\"a\": 1, \"b\": 2}");
     }
 
     #[test]

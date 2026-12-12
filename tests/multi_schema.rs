@@ -14,7 +14,7 @@ async fn read_other_schema() -> Result<(), Box<dyn Error>> {
         .from("users")
         .select("username")
         .eq("username", "leroyjenkins")
-        .execute()
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -26,7 +26,7 @@ async fn read_other_schema() -> Result<(), Box<dyn Error>> {
         .from("users")
         .select("username")
         .eq("username", "leroyjenkins")
-        .execute()
+        .execute_raw()
         .await?;
     let other_body = other_resp.text().await?;
     let other_body = serde_json::from_str::<Value>(&other_body)?;
@@ -43,7 +43,7 @@ async fn write_other_schema() -> Result<(), Box<dyn Error>> {
         .from("users")
         .select("status")
         .eq("username", "supabot")
-        .execute()
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -53,9 +53,9 @@ async fn write_other_schema() -> Result<(), Box<dyn Error>> {
     let other_client = Postgrest::new(REST_URL).schema("personal");
     let other_resp = other_client
         .from("users")
-        .update("{\"status\": \"OFFLINE\"}")
+        .update_raw("{\"status\": \"OFFLINE\"}")
         .eq("username", "supabot")
-        .execute()
+        .execute_raw()
         .await?;
     let other_body = other_resp.text().await?;
     let other_body = serde_json::from_str::<Value>(&other_body)?;
@@ -68,7 +68,7 @@ async fn write_other_schema() -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 async fn read_nonexisting_schema() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL).schema("private");
-    let result = client.from("channels").select("*").execute().await;
+    let result = client.from("channels").select("*").execute_raw().await;
     assert_unknown_schema(result);
     Ok(())
 }
@@ -78,9 +78,9 @@ async fn write_nonexisting_schema() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL).schema("private");
     let result = client
         .from("channels")
-        .update("{\"slug\": \"private\"}")
+        .update_raw("{\"slug\": \"private\"}")
         .eq("slug", "random")
-        .execute()
+        .execute_raw()
         .await;
     assert_unknown_schema(result);
     Ok(())
@@ -90,8 +90,8 @@ async fn write_nonexisting_schema() -> Result<(), Box<dyn Error>> {
 async fn other_schema_rpc() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL).schema("personal");
     let resp = client
-        .rpc("get_status", "{\"name_param\": \"leroyjenkins\"}")
-        .execute()
+        .rpc_raw("get_status", "{\"name_param\": \"leroyjenkins\"}")
+        .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
@@ -106,8 +106,8 @@ async fn nonexisting_rpc_in_schema() {
     let client = Postgrest::new(REST_URL).schema("personal");
     let error = api_error(
         client
-            .rpc("nonexistent_procedure", "{\"param\": 0}")
-            .execute()
+            .rpc_raw("nonexistent_procedure", "{\"param\": 0}")
+            .execute_raw()
             .await,
     );
 
@@ -123,8 +123,8 @@ async fn nonexisting_rpc_in_schema() {
 async fn nonexisting_schema_for_rpc() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL).schema("private");
     let result = client
-        .rpc("get_status", "{\"name_param\": \"leroyjenkins\"}")
-        .execute()
+        .rpc_raw("get_status", "{\"name_param\": \"leroyjenkins\"}")
+        .execute_raw()
         .await;
     assert_unknown_schema(result);
     Ok(())

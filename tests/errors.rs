@@ -15,8 +15,8 @@ async fn row_level_security_violation() {
     let result = Postgrest::new(REST_URL)
         .from("rls_notes")
         .auth(RLS_TESTER_JWT)
-        .insert(r#"{"note": "blocked"}"#)
-        .execute()
+        .insert_raw(r#"{"note": "blocked"}"#)
+        .execute_raw()
         .await;
 
     let error = api_error(result);
@@ -30,8 +30,8 @@ async fn row_level_security_violation() {
 async fn unique_violation() {
     let result = Postgrest::new(REST_URL)
         .from("users")
-        .insert(r#"{"username": "supabot"}"#)
-        .execute()
+        .insert_raw(r#"{"username": "supabot"}"#)
+        .execute_raw()
         .await;
 
     let error = api_error(result);
@@ -52,7 +52,7 @@ fn single_with_no_rows() -> Builder {
 
 #[tokio::test]
 async fn single_with_no_rows_is_pgrst116() {
-    let error = api_error(single_with_no_rows().execute().await);
+    let error = api_error(single_with_no_rows().execute_raw().await);
 
     assert_eq!(error.status.as_u16(), 406);
     assert_eq!(error.code.as_deref(), Some("PGRST116"));

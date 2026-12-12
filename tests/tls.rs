@@ -8,7 +8,7 @@ async fn https_endpoint_uses_tls_backend() {
     let err = Postgrest::new("https://127.0.0.1:1")
         .from("users")
         .select("*")
-        .execute()
+        .send()
         .await
         .expect_err("request to a closed port must fail");
     assert!(

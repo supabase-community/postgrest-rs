@@ -1,6 +1,6 @@
 //! The errors that [`Builder::execute`](crate::Builder::execute) returns.
 
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 use reqwest::StatusCode;
 use serde_json::Value;
@@ -14,8 +14,10 @@ pub enum PostgrestError {
     Request(reqwest::Error),
     /// PostgREST returned a non-success status code.
     Api(Box<ApiError>),
+    /// A typed request body could not be serialized to JSON. The error is
+    /// shared, because a cloned [`Builder`](crate::Builder) holds it too.
+    Serialize(Arc<serde_json::Error>),
     /// The response body could not be deserialized into the target type.
-    /// Only `execute_json` (with the `serde` feature) returns it.
     Deserialize(serde_json::Error),
 }
 
@@ -71,7 +73,7 @@ impl PostgrestError {
     /// # use postgrest::Postgrest;
     /// # async fn run() {
     /// # let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let result = client.from("users").select("*").single().execute().await;
+    /// let result = client.from("users").select("*").single().execute::<serde_json::Value>().await;
     /// if let Err(error) = &result {
     ///     if error.api().and_then(|e| e.code.as_deref()) == Some("PGRST116") {
     ///         println!("no such user");
@@ -108,6 +110,7 @@ impl fmt::Display for PostgrestError {
         match self {
             PostgrestError::Request(e) => write!(f, "request error: {}", e),
             PostgrestError::Api(e) => e.fmt(f),
+            PostgrestError::Serialize(e) => write!(f, "serialization error: {}", e),
             PostgrestError::Deserialize(e) => write!(f, "deserialization error: {}", e),
         }
     }
@@ -118,6 +121,7 @@ impl std::error::Error for PostgrestError {
         match self {
             PostgrestError::Request(e) => Some(e),
             PostgrestError::Api(e) => Some(e.as_ref()),
+            PostgrestError::Serialize(e) => Some(e.as_ref()),
             PostgrestError::Deserialize(e) => Some(e),
         }
     }
@@ -126,12 +130,6 @@ impl std::error::Error for PostgrestError {
 impl From<reqwest::Error> for PostgrestError {
     fn from(e: reqwest::Error) -> Self {
         PostgrestError::Request(e)
-    }
-}
-
-impl From<serde_json::Error> for PostgrestError {
-    fn from(e: serde_json::Error) -> Self {
-        PostgrestError::Deserialize(e)
     }
 }
 
