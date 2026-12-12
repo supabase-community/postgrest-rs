@@ -92,6 +92,8 @@ pub struct Builder {
     maybe_single: bool,
     /// Set by `head`: `build` sends a read as `HEAD`.
     head: bool,
+    /// Set by `Postgrest::rpc`.
+    rpc: bool,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
@@ -392,6 +394,7 @@ impl Builder {
             body: None,
             maybe_single: false,
             head: false,
+            rpc: false,
             client,
         };
         builder
@@ -1312,6 +1315,34 @@ impl Builder {
     /// body.
     pub(crate) fn rpc(mut self) -> Self {
         self.method = Method::POST;
+        self.rpc = true;
+        self
+    }
+
+    /// Calls the function of [`Postgrest::rpc`](crate::Postgrest::rpc) with
+    /// `GET` instead of `POST`, for a `STABLE` or `IMMUTABLE` function: the
+    /// params go in the query string, so the response can be cached or
+    /// served by a read replica. Filters, [`Builder::head`] and the counts
+    /// apply to its result as to a table read. Has no effect on a table.
+    ///
+    /// Each param is sent as text: an array as `{a,b}`, an object as JSON.
+    /// A `null` param is left out, so the function's default applies.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .rpc("get_status", &json!({ "name_param": "supabot" }))
+    ///     .get();
+    /// ```
+    pub fn get(mut self) -> Self {
+        if self.rpc {
+            self.method = Method::GET;
+        }
         self
     }
 
@@ -1328,6 +1359,12 @@ impl Builder {
             .transpose()
             .map_err(PostgrestError::Serialize)?
             .unwrap_or_default();
+        let body = if self.rpc && is_read {
+            self.queries.extend(params_of(&body)?);
+            String::new()
+        } else {
+            body
+        };
         if let Some(schema) = self.schema.take() {
             let key = if is_read {
                 "Accept-Profile"
@@ -1514,6 +1551,34 @@ fn is_no_row(error: &ApiError) -> bool {
             .details
             .as_deref()
             .is_some_and(|details| details.contains(" 0 rows"))
+}
+
+/// The query params of a `GET` RPC: each param of the JSON object `body`
+/// as text, without the `null` ones.
+fn params_of(body: &str) -> Result<Vec<(String, String)>, PostgrestError> {
+    if body.is_empty() {
+        return Ok(Vec::new());
+    }
+    let params: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(body).map_err(|error| PostgrestError::Serialize(Arc::new(error)))?;
+    let text = |value: &serde_json::Value| match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    Ok(params
+        .iter()
+        .filter(|(_, value)| !value.is_null())
+        .map(|(name, value)| {
+            let value = match value {
+                serde_json::Value::Array(items) => {
+                    let items: Vec<String> = items.iter().map(text).collect();
+                    format!("{{{}}}", items.join(","))
+                }
+                other => text(other),
+            };
+            (name.clone(), value)
+        })
+        .collect())
 }
 
 /// JSON `null` as `T`.

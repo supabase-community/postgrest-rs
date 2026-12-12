@@ -656,3 +656,40 @@ async fn filter_and_match_build_the_query() {
         ],
     );
 }
+
+#[tokio::test]
+async fn rpc_get_sends_the_params_in_the_query() {
+    let request = sent(|client| {
+        client
+            .rpc(
+                "users_with_status",
+                &serde_json::json!({
+                    "statuses": ["ONLINE", "OFFLINE"],
+                    "name": "a,b",
+                    "limit_to": 3,
+                    "unset": null,
+                }),
+            )
+            .get()
+            .eq("username", "supabot")
+    })
+    .await;
+
+    assert_eq!(request.method.as_str(), "GET");
+    assert!(request.body.is_empty());
+    assert_query(
+        &request,
+        &[
+            ("username", "eq.supabot"),
+            ("limit_to", "3"),
+            ("name", "a,b"),
+            ("statuses", "{ONLINE,OFFLINE}"),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn get_leaves_a_table_request_as_it_is() {
+    let request = sent(|client| client.from("users").delete().get()).await;
+    assert_eq!(request.method.as_str(), "DELETE");
+}
