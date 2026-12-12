@@ -1,8 +1,27 @@
 pub use reqwest::Error;
 use reqwest::{
-    header::{HeaderMap, HeaderValue},
+    header::{HeaderMap, HeaderName, HeaderValue},
     Client, Method, Response,
 };
+
+/// Inserts a header given as user strings. If the name or the value is not
+/// valid, the first such pair is kept in `invalid`, and `Builder::build`
+/// turns it into a request error instead of a panic.
+pub(crate) fn insert_user_header(
+    headers: &mut HeaderMap,
+    invalid: &mut Option<(String, String)>,
+    name: &str,
+    value: &str,
+) {
+    match (HeaderName::try_from(name), HeaderValue::try_from(value)) {
+        (Ok(name), Ok(value)) => {
+            headers.insert(name, value);
+        }
+        _ => {
+            invalid.get_or_insert_with(|| (name.to_owned(), value.to_owned()));
+        }
+    }
+}
 
 /// QueryBuilder struct
 #[derive(Clone, Debug)]
@@ -13,6 +32,8 @@ pub struct Builder {
     // Need this to allow access from `filter.rs`
     pub(crate) queries: Vec<(String, String)>,
     headers: HeaderMap,
+    // The first header with an invalid name or value, see `insert_user_header`.
+    pub(crate) invalid_header: Option<(String, String)>,
     prefer: Prefer,
     body: Option<String>,
     is_rpc: bool,
@@ -134,6 +155,7 @@ impl Builder {
             schema,
             queries: Vec::new(),
             headers,
+            invalid_header: None,
             prefer: Prefer::default(),
             body: None,
             is_rpc: false,
@@ -146,6 +168,9 @@ impl Builder {
     }
 
     /// Authenticates the request with JWT.
+    ///
+    /// If `token` is not a valid header value, [`Builder::execute`] returns
+    /// an error.
     ///
     /// # Example
     ///
@@ -161,9 +186,11 @@ impl Builder {
     where
         T: AsRef<str>,
     {
-        self.headers.insert(
+        insert_user_header(
+            &mut self.headers,
+            &mut self.invalid_header,
             "Authorization",
-            HeaderValue::from_str(&format!("Bearer {}", token.as_ref())).unwrap(),
+            &format!("Bearer {}", token.as_ref()),
         );
         self
     }
@@ -750,8 +777,7 @@ impl Builder {
                 Method::GET | Method::HEAD => "Accept-Profile",
                 _ => "Content-Profile",
             };
-            self.headers
-                .insert(key, HeaderValue::from_str(&schema).unwrap());
+            insert_user_header(&mut self.headers, &mut self.invalid_header, key, &schema);
         }
         if let Some(prefer) = self.prefer.header_value() {
             self.headers.insert("Prefer", prefer);
@@ -763,11 +789,18 @@ impl Builder {
                     .insert("Content-Type", HeaderValue::from_static("application/json"));
             }
         };
-        self.client
+        let request = self
+            .client
             .request(self.method, self.url)
             .headers(self.headers)
             .query(&self.queries)
-            .body(self.body.unwrap_or_default())
+            .body(self.body.unwrap_or_default());
+        match self.invalid_header {
+            // reqwest rejects the invalid pair and keeps the error until the
+            // request is built or sent.
+            Some((name, value)) => request.header(name, value),
+            None => request,
+        }
     }
 
     /// Executes the PostgREST request.
@@ -801,6 +834,26 @@ mod tests {
             builder.headers.get("Authorization").unwrap(),
             HeaderValue::from_static("Bearer $Up3rS3crET")
         );
+    }
+
+    #[test]
+    fn invalid_auth_token_is_a_build_error() {
+        let result = table_builder().auth("s3cr3t\ntoken").build().build();
+        let error = result.unwrap_err();
+        assert!(error.is_builder());
+        // The error must not echo the secret token.
+        assert!(!format!("{error} {error:?}").contains("s3cr3t"));
+    }
+
+    #[test]
+    fn invalid_schema_is_a_build_error() {
+        let builder = Builder::new(
+            TABLE_URL,
+            Some("bad\nschema".into()),
+            HeaderMap::new(),
+            Client::new(),
+        );
+        assert!(builder.build().build().unwrap_err().is_builder());
     }
 
     #[test]
