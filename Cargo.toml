@@ -12,7 +12,7 @@ categories = ["development-tools"]
 edition = "2021"
 
 [dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["query"] }
+reqwest = { version = "0.13", default-features = false, features = ["query", "rustls"] }
 
 [dev-dependencies]
 json = "0.12"
