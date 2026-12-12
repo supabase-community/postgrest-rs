@@ -283,7 +283,7 @@ async fn select_with_count_returns_all_rows() -> Result<(), Box<dyn Error>> {
     assert_eq!(resp.headers()["content-range"], "0-1/2");
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
-    assert_eq!(body.as_array().unwrap().len(), 2);
+    assert_eq!(body.as_array().map(Vec::len), Some(2));
 
     Ok(())
 }
@@ -303,7 +303,7 @@ async fn select_with_limit_and_count() -> Result<(), Box<dyn Error>> {
     assert_eq!(resp.headers()["content-range"], "0-0/2");
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
-    assert_eq!(body.as_array().unwrap().len(), 1);
+    assert_eq!(body.as_array().map(Vec::len), Some(1));
 
     Ok(())
 }
@@ -364,7 +364,7 @@ async fn range_returns_rows_in_range() -> Result<(), Box<dyn Error>> {
     assert_eq!(resp.status().as_u16(), 200);
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
-    assert_eq!(body.as_array().unwrap().len(), 1);
+    assert_eq!(body.as_array().map(Vec::len), Some(1));
     assert_eq!(body[0]["slug"], "random");
 
     Ok(())

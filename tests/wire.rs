@@ -7,11 +7,19 @@ use postgrest::{Builder, ExplainOptions, PlanFormat, Postgrest};
 use reqwest::{header::HeaderMap, Client};
 use wiremock::{matchers::any, Mock, MockServer, Request, ResponseTemplate};
 
+/// A builder method that takes no arguments, such as `Builder::csv`.
+type Modifier = fn(Builder) -> Builder;
+
 /// Starts a mock server that answers every request with `200 []`.
 async fn server() -> MockServer {
+    server_with_body("[]").await
+}
+
+/// Starts a mock server that answers every request with `200 <body>`.
+async fn server_with_body(body: &str) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(any())
-        .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
         .mount(&server)
         .await;
     server
@@ -35,16 +43,12 @@ async fn sent(make: impl FnOnce(Postgrest) -> Builder) -> Request {
     received(&server).await
 }
 
-/// The decoded query pairs, in order.
-fn query(request: &Request) -> Vec<(String, String)> {
-    request.url.query_pairs().into_owned().collect()
-}
-
-fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    expected
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+/// Checks the decoded query pairs, in order.
+#[track_caller]
+fn assert_query(request: &Request, expected: &[(&str, &str)]) {
+    let actual: Vec<(String, String)> = request.url.query_pairs().into_owned().collect();
+    let actual: Vec<(&str, &str)> = actual.iter().map(|(k, v)| (&**k, &**v)).collect();
+    assert_eq!(actual, expected);
 }
 
 fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
@@ -128,16 +132,16 @@ async fn read_modifiers_build_the_query() {
     })
     .await;
 
-    assert_eq!(
-        query(&request),
-        pairs(&[
+    assert_query(
+        &request,
+        &[
             ("select", "id,name"),
             ("order", "id,name.desc.nullsfirst"),
             ("posts.order", "created_at.asc.nullslast"),
             ("posts.limit", "5"),
             ("offset", "10"),
             ("limit", "10"),
-        ])
+        ],
     );
 }
 
@@ -145,7 +149,7 @@ async fn read_modifiers_build_the_query() {
 async fn limit_sets_the_limit() {
     let request = sent(|client| client.from("users").limit(3)).await;
 
-    assert_eq!(query(&request), pairs(&[("limit", "3")]));
+    assert_query(&request, &[("limit", "3")]);
 }
 
 #[tokio::test]
@@ -181,9 +185,9 @@ async fn filters_build_the_query() {
     })
     .await;
 
-    assert_eq!(
-        query(&request),
-        pairs(&[
+    assert_query(
+        &request,
+        &[
             ("status", "not.eq.OFFLINE"),
             ("and", "(age.gte.18,age.lte.65)"),
             ("or", "(id.eq.1,id.eq.2)"),
@@ -209,7 +213,7 @@ async fn filters_build_the_query() {
             ("text", "plfts.fat cat"),
             ("text", "phfts(english).fat cat"),
             ("text", "wfts.fat or cat"),
-        ])
+        ],
     );
 }
 
@@ -240,7 +244,7 @@ async fn upsert_merges_duplicates_on_conflict() {
         header(&request, "prefer"),
         Some("return=representation,resolution=merge-duplicates")
     );
-    assert_eq!(query(&request), pairs(&[("on_conflict", "id")]));
+    assert_query(&request, &[("on_conflict", "id")]);
     assert_eq!(body(&request), r#"{"id":1}"#);
 }
 
@@ -251,7 +255,7 @@ async fn update_patches_the_body() {
     assert_eq!(request.method.as_str(), "PATCH");
     assert_eq!(header(&request, "content-type"), Some("application/json"));
     assert_eq!(header(&request, "prefer"), Some("return=representation"));
-    assert_eq!(query(&request), pairs(&[("id", "eq.1")]));
+    assert_query(&request, &[("id", "eq.1")]);
     assert_eq!(body(&request), r#"{"a":2}"#);
 }
 
@@ -261,17 +265,18 @@ async fn delete_sends_a_delete() {
 
     assert_eq!(request.method.as_str(), "DELETE");
     assert_eq!(header(&request, "prefer"), Some("return=representation"));
-    assert_eq!(query(&request), pairs(&[("id", "eq.1")]));
+    assert_query(&request, &[("id", "eq.1")]);
     assert_eq!(body(&request), "");
 }
 
 #[tokio::test]
 async fn count_methods_set_prefer_count() {
-    for (count, make) in [
-        ("exact", Builder::exact_count as fn(Builder) -> Builder),
+    let cases: [(&str, Modifier); 3] = [
+        ("exact", Builder::exact_count),
         ("planned", Builder::planned_count),
         ("estimated", Builder::estimated_count),
-    ] {
+    ];
+    for (count, make) in cases {
         let request = sent(|client| make(client.from("users"))).await;
         assert_eq!(
             header(&request, "prefer"),
@@ -292,15 +297,13 @@ async fn count_joins_the_other_prefer_parts() {
 
 #[tokio::test]
 async fn response_format_methods_set_accept() {
-    for (accept, make) in [
-        (
-            "application/vnd.pgrst.object+json",
-            Builder::single as fn(Builder) -> Builder,
-        ),
+    let cases: [(&str, Modifier); 4] = [
+        ("application/vnd.pgrst.object+json", Builder::single),
         ("text/csv", Builder::csv),
         ("application/geo+json", Builder::geojson),
         ("application/vnd.pgrst.plan+json", Builder::explain),
-    ] {
+    ];
+    for (accept, make) in cases {
         let request = sent(|client| make(client.from("users"))).await;
         assert_eq!(header(&request, "accept"), Some(accept));
     }
@@ -378,14 +381,13 @@ mod typed {
     #[tokio::test]
     async fn json_bodies_are_serialized() {
         let user = NewUser { name: "ann" };
-        for (method, make) in [
-            (
-                "POST",
-                Builder::insert_json::<NewUser> as fn(_, &_) -> Result<_, _>,
-            ),
+        type Make = fn(Builder, &NewUser) -> Result<Builder, serde_json::Error>;
+        let cases: [(&str, Make); 3] = [
+            ("POST", Builder::insert_json::<NewUser>),
             ("POST", Builder::upsert_json::<NewUser>),
             ("PATCH", Builder::update_json::<NewUser>),
-        ] {
+        ];
+        for (method, make) in cases {
             let request = sent(|client| make(client.from("users"), &user).unwrap()).await;
             assert_eq!(request.method.as_str(), method);
             assert_eq!(header(&request, "content-type"), Some("application/json"));
@@ -404,11 +406,7 @@ mod typed {
 
     #[tokio::test]
     async fn execute_json_sends_the_request_and_parses_the_response() {
-        let server = MockServer::start().await;
-        Mock::given(any())
-            .respond_with(ResponseTemplate::new(200).set_body_string(r#"[{"name":"ann"}]"#))
-            .mount(&server)
-            .await;
+        let server = server_with_body(r#"[{"name":"ann"}]"#).await;
 
         let users: Vec<User> = Postgrest::new(server.uri())
             .from("users")
@@ -420,6 +418,6 @@ mod typed {
 
         assert_eq!(users, [User { name: "ann".into() }]);
         assert_eq!(request.method.as_str(), "GET");
-        assert_eq!(query(&request), pairs(&[("select", "name")]));
+        assert_query(&request, &[("select", "name")]);
     }
 }
