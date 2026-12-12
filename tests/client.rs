@@ -491,3 +491,25 @@ async fn execute_with_count_returns_rows_and_total() -> Result<(), Box<dyn Error
     assert_eq!(total, Some(2));
     Ok(())
 }
+
+#[tokio::test]
+async fn filter_and_match_find_the_rows() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let by_filter: Value = client
+        .from("users")
+        .select("username")
+        .filter("username", "in", "(supabot,kiwicopple)")
+        .filter("status", "neq", "OFFLINE")
+        .execute()
+        .await?;
+    assert_eq!(by_filter, json!([{"username": "supabot"}]));
+
+    let by_match: Value = client
+        .from("users")
+        .select("username")
+        .match_([("username", "kiwicopple"), ("status", "OFFLINE")])
+        .execute()
+        .await?;
+    assert_eq!(by_match, json!([{"username": "kiwicopple"}]));
+    Ok(())
+}

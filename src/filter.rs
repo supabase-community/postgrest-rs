@@ -27,6 +27,64 @@ pub(crate) fn push_quoted(out: &mut String, value: &str) {
 }
 
 impl Builder {
+    /// Filters on `column` with any PostgREST `operator`, such as
+    /// `isdistinct` or `imatch`: sends `column=operator.value`. `value` is
+    /// sent as it is, and PostgREST checks the operator, so an operator
+    /// without its own method here still works. The operator methods, such
+    /// as [`eq`](Builder::eq), are shorthands for this one.
+    ///
+    /// A `not.` prefix negates the operator, as in `not.in`. Quote a value
+    /// with PostgREST's reserved characters (`,` `.` `:` `(` `)`) yourself.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .filter("status", "isdistinct", "ONLINE");
+    /// ```
+    pub fn filter<T, U, V>(mut self, column: T, operator: U, value: V) -> Self
+    where
+        T: AsRef<str>,
+        U: AsRef<str>,
+        V: AsRef<str>,
+    {
+        self.queries.push((
+            column.as_ref().into(),
+            format!("{}.{}", operator.as_ref(), value.as_ref()),
+        ));
+        self
+    }
+
+    /// Finds the rows where each column of `pairs` equals its value: an
+    /// [`eq`](Builder::eq) filter for each pair.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .match_([("status", "ONLINE"), ("username", "supabot")]);
+    /// ```
+    pub fn match_<I, K, V>(self, pairs: I) -> Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        pairs
+            .into_iter()
+            .fold(self, |builder, (column, value)| builder.eq(column, value))
+    }
+
     /// Finds all rows which doesn't satisfy the filter.
     ///
     /// # Example
@@ -44,17 +102,13 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn not<T, U, V>(mut self, operator: T, column: U, filter: V) -> Self
+    pub fn not<T, U, V>(self, operator: T, column: U, filter: V) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
         V: AsRef<str>,
     {
-        self.queries.push((
-            column.as_ref().into(),
-            format!("not.{}.{}", operator.as_ref(), filter.as_ref()),
-        ));
-        self
+        self.filter(column, format!("not.{}", operator.as_ref()), filter)
     }
 
     /// Finds all rows satisfying all of the filters.
@@ -141,14 +195,12 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn eq<T, U>(mut self, column: T, filter: U) -> Self
+    pub fn eq<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.queries
-            .push((column.as_ref().into(), format!("eq.{}", filter.as_ref())));
-        self
+        self.filter(column, "eq", filter)
     }
 
     /// Finds all rows whose value on the stated `column` doesn't match the
@@ -169,14 +221,12 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn neq<T, U>(mut self, column: T, filter: U) -> Self
+    pub fn neq<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.queries
-            .push((column.as_ref().into(), format!("neq.{}", filter.as_ref())));
-        self
+        self.filter(column, "neq", filter)
     }
 
     /// Finds all rows whose value on the stated `column` is greater than the
@@ -197,14 +247,12 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn gt<T, U>(mut self, column: T, filter: U) -> Self
+    pub fn gt<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.queries
-            .push((column.as_ref().into(), format!("gt.{}", filter.as_ref())));
-        self
+        self.filter(column, "gt", filter)
     }
 
     /// Finds all rows whose value on the stated `column` is greater than or
@@ -225,14 +273,12 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn gte<T, U>(mut self, column: T, filter: U) -> Self
+    pub fn gte<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.queries
-            .push((column.as_ref().into(), format!("gte.{}", filter.as_ref())));
-        self
+        self.filter(column, "gte", filter)
     }
 
     /// Finds all rows whose value on the stated `column` is less than the
@@ -253,14 +299,12 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn lt<T, U>(mut self, column: T, filter: U) -> Self
+    pub fn lt<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.queries
-            .push((column.as_ref().into(), format!("lt.{}", filter.as_ref())));
-        self
+        self.filter(column, "lt", filter)
     }
 
     /// Finds all rows whose value on the stated `column` is less than or equal
@@ -281,14 +325,12 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn lte<T, U>(mut self, column: T, filter: U) -> Self
+    pub fn lte<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.queries
-            .push((column.as_ref().into(), format!("lte.{}", filter.as_ref())));
-        self
+        self.filter(column, "lte", filter)
     }
 
     /// Finds all rows whose value in the stated `column` matches the supplied
@@ -316,15 +358,13 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn like<T, U>(mut self, column: T, pattern: U) -> Self
+    pub fn like<T, U>(self, column: T, pattern: U) -> Self
     where
         T: AsRef<str>,
         U: Into<String>,
     {
         let pattern = pattern.into().replace('%', "*");
-        self.queries
-            .push((column.as_ref().into(), format!("like.{}", pattern)));
-        self
+        self.filter(column, "like", pattern)
     }
 
     /// Finds all rows whose value in the stated `column` matches the supplied
@@ -352,15 +392,13 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn ilike<T, U>(mut self, column: T, pattern: U) -> Self
+    pub fn ilike<T, U>(self, column: T, pattern: U) -> Self
     where
         T: AsRef<str>,
         U: Into<String>,
     {
         let pattern = pattern.into().replace('%', "*");
-        self.queries
-            .push((column.as_ref().into(), format!("ilike.{}", pattern)));
-        self
+        self.filter(column, "ilike", pattern)
     }
 
     /// A check for exact equality (null, true, false), finds all rows whose
@@ -381,14 +419,12 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn is<T, U>(mut self, column: T, filter: U) -> Self
+    pub fn is<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.queries
-            .push((column.as_ref().into(), format!("is.{}", filter.as_ref())));
-        self
+        self.filter(column, "is", filter)
     }
 
     /// Finds all rows whose value on the stated `column` is found on the
@@ -462,14 +498,12 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn cs<T, U>(mut self, column: T, filter: U) -> Self
+    pub fn cs<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.queries
-            .push((column.as_ref().into(), format!("cs.{}", filter.as_ref())));
-        self
+        self.filter(column, "cs", filter)
     }
 
     /// Finds all rows whose json, array, or range value on the stated `column`
@@ -490,14 +524,12 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn cd<T, U>(mut self, column: T, filter: U) -> Self
+    pub fn cd<T, U>(self, column: T, filter: U) -> Self
     where
         T: Into<String>,
         U: AsRef<str>,
     {
-        self.queries
-            .push((column.into(), format!("cd.{}", filter.as_ref())));
-        self
+        self.filter(column.into(), "cd", filter)
     }
 
     /// Finds all rows whose range value on the stated `column` is strictly to
@@ -518,13 +550,11 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn sl<T>(mut self, column: T, range: (i64, i64)) -> Self
+    pub fn sl<T>(self, column: T, range: (i64, i64)) -> Self
     where
         T: Into<String>,
     {
-        self.queries
-            .push((column.into(), format!("sl.({},{})", range.0, range.1)));
-        self
+        self.filter(column.into(), "sl", format!("({},{})", range.0, range.1))
     }
 
     /// Finds all rows whose range value on the stated `column` is strictly to
@@ -545,13 +575,11 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn sr<T>(mut self, column: T, range: (i64, i64)) -> Self
+    pub fn sr<T>(self, column: T, range: (i64, i64)) -> Self
     where
         T: Into<String>,
     {
-        self.queries
-            .push((column.into(), format!("sr.({},{})", range.0, range.1)));
-        self
+        self.filter(column.into(), "sr", format!("({},{})", range.0, range.1))
     }
 
     /// Finds all rows whose range value on the stated `column` does not extend
@@ -572,13 +600,11 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn nxl<T>(mut self, column: T, range: (i64, i64)) -> Self
+    pub fn nxl<T>(self, column: T, range: (i64, i64)) -> Self
     where
         T: Into<String>,
     {
-        self.queries
-            .push((column.into(), format!("nxl.({},{})", range.0, range.1)));
-        self
+        self.filter(column.into(), "nxl", format!("({},{})", range.0, range.1))
     }
 
     /// Finds all rows whose range value on the stated `column` does not extend
@@ -599,13 +625,11 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn nxr<T>(mut self, column: T, range: (i64, i64)) -> Self
+    pub fn nxr<T>(self, column: T, range: (i64, i64)) -> Self
     where
         T: Into<String>,
     {
-        self.queries
-            .push((column.into(), format!("nxr.({},{})", range.0, range.1)));
-        self
+        self.filter(column.into(), "nxr", format!("({},{})", range.0, range.1))
     }
 
     /// Finds all rows whose range value on the stated `column` is adjacent to
@@ -626,13 +650,11 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn adj<T>(mut self, column: T, range: (i64, i64)) -> Self
+    pub fn adj<T>(self, column: T, range: (i64, i64)) -> Self
     where
         T: Into<String>,
     {
-        self.queries
-            .push((column.into(), format!("adj.({},{})", range.0, range.1)));
-        self
+        self.filter(column.into(), "adj", format!("({},{})", range.0, range.1))
     }
 
     /// Finds all rows whose array or range value on the stated `column`
@@ -653,14 +675,12 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn ov<T, U>(mut self, column: T, filter: U) -> Self
+    pub fn ov<T, U>(self, column: T, filter: U) -> Self
     where
         T: Into<String>,
         U: AsRef<str>,
     {
-        self.queries
-            .push((column.into(), format!("ov.{}", filter.as_ref())));
-        self
+        self.filter(column.into(), "ov", filter)
     }
 
     /// Finds all rows whose tsvector value on the stated `column` matches
@@ -681,7 +701,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn fts<T, U>(mut self, column: T, tsquery: U, config: Option<&str>) -> Self
+    pub fn fts<T, U>(self, column: T, tsquery: U, config: Option<&str>) -> Self
     where
         T: Into<String>,
         U: AsRef<str>,
@@ -691,9 +711,7 @@ impl Builder {
         } else {
             String::new()
         };
-        self.queries
-            .push((column.into(), format!("fts{}.{}", config, tsquery.as_ref())));
-        self
+        self.filter(column.into(), format!("fts{}", config), tsquery)
     }
 
     /// Finds all rows whose tsvector value on the stated `column` matches
@@ -714,7 +732,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn plfts<T, U>(mut self, column: T, tsquery: U, config: Option<&str>) -> Self
+    pub fn plfts<T, U>(self, column: T, tsquery: U, config: Option<&str>) -> Self
     where
         T: Into<String>,
         U: AsRef<str>,
@@ -724,11 +742,7 @@ impl Builder {
         } else {
             String::new()
         };
-        self.queries.push((
-            column.into(),
-            format!("plfts{}.{}", config, tsquery.as_ref()),
-        ));
-        self
+        self.filter(column.into(), format!("plfts{}", config), tsquery)
     }
 
     /// Finds all rows whose tsvector value on the stated `column` matches
@@ -749,7 +763,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn phfts<T, U>(mut self, column: T, tsquery: U, config: Option<&str>) -> Self
+    pub fn phfts<T, U>(self, column: T, tsquery: U, config: Option<&str>) -> Self
     where
         T: Into<String>,
         U: AsRef<str>,
@@ -759,11 +773,7 @@ impl Builder {
         } else {
             String::new()
         };
-        self.queries.push((
-            column.into(),
-            format!("phfts{}.{}", config, tsquery.as_ref()),
-        ));
-        self
+        self.filter(column.into(), format!("phfts{}", config), tsquery)
     }
 
     /// Finds all rows whose tsvector value on the stated `column` matches
@@ -784,7 +794,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn wfts<T, U>(mut self, column: T, tsquery: U, config: Option<&str>) -> Self
+    pub fn wfts<T, U>(self, column: T, tsquery: U, config: Option<&str>) -> Self
     where
         T: Into<String>,
         U: AsRef<str>,
@@ -794,10 +804,6 @@ impl Builder {
         } else {
             String::new()
         };
-        self.queries.push((
-            column.into(),
-            format!("wfts{}.{}", config, tsquery.as_ref()),
-        ));
-        self
+        self.filter(column.into(), format!("wfts{}", config), tsquery)
     }
 }
