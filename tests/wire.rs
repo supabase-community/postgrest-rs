@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use postgrest::{Builder, ExplainOptions, PlanFormat, Postgrest};
+use postgrest::{Builder, ExplainOptions, PlanFormat, Postgrest, PostgrestError};
 use reqwest::{Client, header::HeaderMap};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::any};
 
@@ -402,7 +402,41 @@ async fn with_client_timeout_applies() {
         .await
         .expect_err("the request times out");
 
-    assert!(error.is_timeout(), "{error:?}");
+    assert!(
+        matches!(&error, PostgrestError::Request(e) if e.is_timeout()),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn execute_turns_an_error_status_into_an_api_error() {
+    let body = r#"{"code":"23505","message":"duplicate key"}"#;
+    let server = server_responding(ResponseTemplate::new(409).set_body_string(body)).await;
+
+    let result = Postgrest::new(server.uri())
+        .from("users")
+        .insert("{}")
+        .execute()
+        .await;
+
+    let error = result.unwrap_err();
+    let error = error.api().expect("a PostgREST error");
+    assert_eq!(error.status.as_u16(), 409);
+    assert_eq!(error.code.as_deref(), Some("23505"));
+    assert_eq!(error.body, body);
+}
+
+#[tokio::test]
+async fn send_returns_an_error_status_as_a_response() {
+    let server = server_responding(ResponseTemplate::new(409).set_body_string("{}")).await;
+
+    let resp = Postgrest::new(server.uri())
+        .from("users")
+        .send()
+        .await
+        .expect("request is sent");
+
+    assert_eq!(resp.status().as_u16(), 409);
 }
 
 #[cfg(feature = "serde")]

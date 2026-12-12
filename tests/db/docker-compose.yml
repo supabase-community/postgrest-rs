@@ -10,6 +10,8 @@ services:
       PGRST_DB_SCHEMA: public, personal
       PGRST_DB_ANON_ROLE: postgres
       PGRST_DB_PLAN_ENABLED: "true"
+      # Signs the JWT in tests/errors.rs. Test-only, not a secret.
+      PGRST_JWT_SECRET: postgrest-rs-test-secret-at-least-32-characters
     depends_on:
       - db
   db:

@@ -1,6 +1,6 @@
 use std::fmt;
 
-pub use reqwest::Error;
+use crate::{ApiError, PostgrestError};
 use reqwest::{
     Client, Method, RequestBuilder, Response,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -842,7 +842,26 @@ impl Builder {
     }
 
     /// Executes the PostgREST request.
-    pub async fn execute(self) -> Result<Response, Error> {
+    ///
+    /// A non-success status code (4xx or 5xx) is an error:
+    /// [`PostgrestError::Api`] with PostgREST's `code`, `message`, `details`
+    /// and `hint` (see [`PostgrestError::api`]). To get the response as it
+    /// is, whatever its status, use [`Builder::send`].
+    pub async fn execute(self) -> Result<Response, PostgrestError> {
+        let resp = self.send().await?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(resp);
+        }
+        // Keep the status even if the error body cannot be read.
+        let body = resp.text().await.unwrap_or_default();
+        Err(PostgrestError::Api(Box::new(ApiError::new(status, body))))
+    }
+
+    /// Sends the PostgREST request and returns the response as it is: a
+    /// non-success status code is not an error. Use [`Builder::execute`]
+    /// to get PostgREST errors as [`PostgrestError::Api`].
+    pub async fn send(self) -> Result<Response, reqwest::Error> {
         self.build().send().await
     }
 }

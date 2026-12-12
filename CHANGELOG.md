@@ -10,9 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - reqwest is now 0.13 (was 0.11). The reqwest types in the public API (the
-  `RequestBuilder` from `Builder::build`, the `Response` and `Error` from
-  `Builder::execute`, and the `HeaderMap` and `Client` that `Builder::new`
-  takes) are the 0.13 types.
+  `RequestBuilder` from `Builder::build`, the `Response` from
+  `Builder::execute` and `Builder::send`, the `Error` from `Builder::send`
+  and in `PostgrestError::Request`, and the `HeaderMap` and `Client` that
+  `Builder::new` takes) are the 0.13 types.
 - The minimum supported Rust version is 1.85, the minimum of reqwest 0.13.
 - Table and function names are percent-encoded as one path segment
   ([#78](https://github.com/supabase-community/postgrest-rs/issues/78)).
@@ -24,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [#91](https://github.com/supabase-community/postgrest-rs/issues/91)).
 - `insert_header()` takes any `AsRef<str>` name instead of `IntoHeaderName`.
   `HeaderName` constants still work.
+- `execute()` returns `Err(PostgrestError::Api(..))` for a non-2xx response,
+  with PostgREST's `code`, `message`, `details` and `hint`
+  ([#87](https://github.com/supabase-community/postgrest-rs/issues/87)). A
+  request error is `PostgrestError::Request`. `PostgrestError` and `ApiError`
+  no longer need the `serde` feature. To keep the old behaviour (`Ok` for any
+  status), call the new `send()`.
 
 ### Added
 

@@ -1,9 +1,11 @@
-use postgrest::Postgrest;
+use postgrest::{Postgrest, PostgrestError};
 
 use serde_json::{Value, json};
 use std::error::Error;
 
-const REST_URL: &str = "http://localhost:3000";
+mod common;
+
+use common::REST_URL;
 
 #[tokio::test]
 async fn basic_data() -> Result<(), Box<dyn Error>> {
@@ -380,7 +382,10 @@ async fn invalid_auth_token_is_an_execute_error() {
         .execute()
         .await;
 
-    assert!(result.unwrap_err().is_builder());
+    assert!(
+        matches!(&result, Err(PostgrestError::Request(e)) if e.is_builder()),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]
