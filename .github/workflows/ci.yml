@@ -8,21 +8,11 @@ on:
   pull_request:
 
 jobs:
-  test:
-    name: Test
-
-    strategy:
-      matrix:
-        # macos-latest doesn't have docker-compose, no manifest for windows-latest
-        platform: [ubuntu-latest]
-
-    runs-on: ${{ matrix.platform }}
-
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Build the stack
-        run: docker compose -f ./tests/db/docker-compose.yml up -d
 
       - name: Set up toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -32,14 +22,43 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Build
-        run: cargo build --release --all-features
-
-      - name: Run tests
-        run: cargo test --all-features
-
       - name: Run rustfmt
         run: cargo fmt --all -- --check
 
       - name: Run clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
+
+  test:
+    name: Test (PostgREST ${{ matrix.postgrest }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # Oldest supported, what Supabase runs today, latest release.
+        # Keep in sync with "Supported PostgREST versions" in the README.
+        postgrest: [v10.1.2, v14.18, v16.8]
+
+    env:
+      POSTGREST_VERSION: ${{ matrix.postgrest }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the stack
+        run: docker compose -f ./tests/db/docker-compose.yml up -d
+
+      - name: Set up toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --all-targets --all-features
+
+      - name: Wait for PostgREST
+        run: timeout 120 sh -c 'until curl -sf http://localhost:3000/users > /dev/null; do sleep 2; done'
+
+      - name: Run tests
+        run: cargo test --all-features

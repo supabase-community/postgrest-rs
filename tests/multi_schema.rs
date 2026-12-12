@@ -69,13 +69,11 @@ async fn write_other_schema() -> Result<(), Box<dyn Error>> {
 async fn read_nonexisting_schema() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL).schema("private");
     let resp = client.from("channels").select("*").execute().await?;
-    let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    assert_eq!(resp.status().as_u16(), 406);
+    let body = json::parse(&resp.text().await?)?;
 
-    assert_eq!(
-        body["message"],
-        "The schema must be one of the following: public, personal"
-    );
+    // The message changed across PostgREST versions; the code did not.
+    assert_eq!(body["code"], "PGRST106");
 
     Ok(())
 }
@@ -89,13 +87,11 @@ async fn write_nonexisting_schema() -> Result<(), Box<dyn Error>> {
         .eq("slug", "random")
         .execute()
         .await?;
-    let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    assert_eq!(resp.status().as_u16(), 406);
+    let body = json::parse(&resp.text().await?)?;
 
-    assert_eq!(
-        body["message"],
-        "The schema must be one of the following: public, personal"
-    );
+    // The message changed across PostgREST versions; the code did not.
+    assert_eq!(body["code"], "PGRST106");
 
     Ok(())
 }
@@ -140,13 +136,11 @@ async fn nonexisting_schema_for_rpc() -> Result<(), Box<dyn Error>> {
         .rpc("get_status", "{\"name_param\": \"leroyjenkins\"}")
         .execute()
         .await?;
-    let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    assert_eq!(resp.status().as_u16(), 406);
+    let body = json::parse(&resp.text().await?)?;
 
-    assert_eq!(
-        body["message"],
-        "The schema must be one of the following: public, personal"
-    );
+    // The message changed across PostgREST versions; the code did not.
+    assert_eq!(body["code"], "PGRST106");
 
     Ok(())
 }
