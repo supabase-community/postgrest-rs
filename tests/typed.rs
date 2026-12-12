@@ -107,3 +107,55 @@ async fn rpc() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(status, "OFFLINE");
     Ok(())
 }
+
+fn user_named(username: &str) -> postgrest::Builder {
+    Postgrest::new(REST_URL)
+        .from("users")
+        .select("username,status")
+        .eq("username", username)
+        .maybe_single()
+}
+
+#[tokio::test]
+async fn maybe_single_with_one_row_is_some() -> Result<(), PostgrestError> {
+    let user: Option<User> = user_named("kiwicopple").execute().await?;
+    assert_eq!(
+        user.map(|user| user.username).as_deref(),
+        Some("kiwicopple")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn maybe_single_with_no_row_is_none() -> Result<(), PostgrestError> {
+    let user: Option<User> = user_named("no-such-user").execute().await?;
+    assert_eq!(user, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn maybe_single_with_many_rows_is_an_error() {
+    let result = Postgrest::new(REST_URL)
+        .from("users")
+        .select("username,status")
+        .maybe_single()
+        .execute::<Option<User>>()
+        .await;
+
+    let error = api_error(result);
+    assert_eq!(error.status, 406);
+    assert_eq!(error.code.as_deref(), Some("PGRST116"));
+}
+
+#[tokio::test]
+async fn maybe_single_update_with_no_row_is_none() -> Result<(), PostgrestError> {
+    let message: Option<Message> = Postgrest::new(REST_URL)
+        .from("messages")
+        .eq("id", "-1")
+        .update(&serde_json::json!({"message": "never written"}))
+        .maybe_single()
+        .execute()
+        .await?;
+    assert!(message.is_none());
+    Ok(())
+}

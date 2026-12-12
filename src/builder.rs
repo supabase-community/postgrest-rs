@@ -77,6 +77,8 @@ pub struct Builder {
     /// The JSON body, or the error from serializing a typed body, which
     /// `build` returns.
     body: Option<Result<String, Arc<serde_json::Error>>>,
+    /// Set by `maybe_single`: `execute` reads "no row" as JSON `null`.
+    maybe_single: bool,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
@@ -309,6 +311,7 @@ impl Builder {
             headers,
             prefer: Prefer::default(),
             body: None,
+            maybe_single: false,
             client,
         };
         builder
@@ -694,6 +697,45 @@ impl Builder {
             "Accept",
             HeaderValue::from_static("application/vnd.pgrst.object+json"),
         );
+        self.maybe_single = false;
+        self
+    }
+
+    /// Retrieves at most one row: like [`Builder::single`], but with no row
+    /// [`Builder::execute`] returns JSON `null` instead of an error. Read it
+    /// as an `Option`.
+    ///
+    /// More than one row is still [`PostgrestError::Api`] (`406`,
+    /// `PGRST116`), and PostgREST rolls back an insert, update or delete
+    /// that would return more than one row. [`Builder::execute_raw`] and
+    /// [`Builder::send`] return PostgREST's response as it is.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde::Deserialize;
+    ///
+    /// #[derive(Deserialize)]
+    /// struct User {
+    ///     username: String,
+    /// }
+    ///
+    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let user: Option<User> = client
+    ///     .from("users")
+    ///     .select("username")
+    ///     .eq("username", "supabot")
+    ///     .maybe_single()
+    ///     .execute()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn maybe_single(mut self) -> Self {
+        self = self.single();
+        self.maybe_single = true;
         self
     }
 
@@ -1104,7 +1146,14 @@ impl Builder {
     where
         T: DeserializeOwned,
     {
-        self.execute_raw().await?.json().await
+        let maybe_single = self.maybe_single;
+        match self.execute_raw().await {
+            Ok(resp) => resp.json().await,
+            Err(PostgrestError::Api(error)) if maybe_single && is_no_row(&error) => {
+                serde_json::from_str("null").map_err(PostgrestError::Deserialize)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Executes the PostgREST request and returns the response, for a body
@@ -1151,6 +1200,21 @@ impl Builder {
         let resp = self.build()?.send().await;
         resp.map(Response::new).map_err(PostgrestError::request)
     }
+}
+
+/// Whether `error` is PostgREST's answer to a single-object request that
+/// matched no row. Its details read "The result contains 0 rows" (v10:
+/// "Results contain 0 rows, ...").
+fn is_no_row(error: &ApiError) -> bool {
+    let zero_rows = |details: &str| {
+        let words: Vec<&str> = details.split_whitespace().collect();
+        words
+            .windows(2)
+            .any(|pair| pair[0] == "0" && pair[1].trim_end_matches(',') == "rows")
+    };
+    error.status == 406
+        && error.code.as_deref() == Some("PGRST116")
+        && error.details.as_deref().is_some_and(zero_rows)
 }
 
 #[cfg(test)]
@@ -1387,6 +1451,35 @@ mod tests {
             assert!(request.headers().get("Range").is_none());
             assert!(request.headers().get("Range-Unit").is_none());
         }
+    }
+
+    #[test]
+    fn maybe_single_asks_for_one_object() {
+        let builder = table_builder().maybe_single();
+        assert!(builder.maybe_single);
+        assert_eq!(
+            builder.headers.map.get("Accept").unwrap(),
+            HeaderValue::from_static("application/vnd.pgrst.object+json")
+        );
+        assert!(!builder.single().maybe_single);
+    }
+
+    #[test]
+    fn is_no_row_reads_the_row_count_in_details() {
+        let error = |status, details: &str| {
+            ApiError::new(
+                status,
+                serde_json::json!({"code": "PGRST116", "details": details}).to_string(),
+            )
+        };
+        assert!(is_no_row(&error(406, "The result contains 0 rows")));
+        assert!(is_no_row(&error(
+            406,
+            "Results contain 0 rows, application/vnd.pgrst.object+json requires 1 row"
+        )));
+        assert!(!is_no_row(&error(406, "The result contains 10 rows")));
+        assert!(!is_no_row(&error(406, "The result contains 2 rows")));
+        assert!(!is_no_row(&error(500, "The result contains 0 rows")));
     }
 
     #[test]
