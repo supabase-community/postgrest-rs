@@ -113,8 +113,9 @@ struct Prefer {
 }
 
 impl Prefer {
-    /// The header value. A read sends only the count part.
-    fn header_value(&self, is_read: bool) -> Option<HeaderValue> {
+    /// The header value. A read sends only the count part, and only a
+    /// request that can `limit` changes sends `max_affected`.
+    fn header_value(&self, is_read: bool, limit: bool) -> Option<HeaderValue> {
         let resolution = self.resolution.map(|r| {
             if self.ignore_duplicates {
                 "ignore-duplicates"
@@ -122,14 +123,15 @@ impl Prefer {
                 r
             }
         });
-        let max_affected = self.max_affected.map(|n| n.to_string());
+        let max_affected = self.max_affected.filter(|_| limit);
+        let max_affected_text = max_affected.map(|n| n.to_string());
         let parts = [
             ("return", self.return_),
             ("resolution", resolution),
             ("missing", self.missing),
             ("count", self.count),
-            ("handling", self.max_affected.map(|_| "strict")),
-            ("max-affected", max_affected.as_deref()),
+            ("handling", max_affected.map(|_| "strict")),
+            ("max-affected", max_affected_text.as_deref()),
         ];
         let mut value = String::new();
         for (key, part) in parts {
@@ -1114,7 +1116,8 @@ impl Builder {
     /// Makes an update or delete fail, and change nothing, if it would
     /// change more than `count` rows (`Prefer: handling=strict,
     /// max-affected=count`). The error is [`PostgrestError::Api`] with code
-    /// `PGRST124`. PostgREST 13 or later; earlier versions ignore it.
+    /// `PGRST124`. Other requests do not send it. PostgREST 13 or later;
+    /// earlier versions ignore it.
     ///
     /// # Example
     ///
@@ -1333,7 +1336,10 @@ impl Builder {
             };
             self.headers.insert_user(key, &schema);
         }
-        if let Some(prefer) = self.prefer.header_value(is_read) {
+        if let Some(prefer) = self.prefer.header_value(
+            is_read,
+            matches!(self.method, Method::PATCH | Method::DELETE),
+        ) {
             self.headers.map.insert("Prefer", prefer);
         }
         if is_read && self.maybe_single && self.query_mut("limit").is_none() {
@@ -1944,6 +1950,8 @@ mod tests {
             "return=representation,handling=strict,max-affected=3"
         );
         assert_eq!(sent_prefer(table_builder().max_affected(3)), None);
+        let insert = table_builder().insert_raw("{}").max_affected(3);
+        assert_eq!(sent_prefer(insert).unwrap(), "return=representation");
     }
 
     #[test]
