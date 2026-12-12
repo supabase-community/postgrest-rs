@@ -77,7 +77,7 @@
 mod builder;
 mod filter;
 
-pub use builder::Builder;
+pub use builder::{Builder, ExplainOptions, PlanFormat};
 use reqwest::header::{HeaderMap, HeaderValue, IntoHeaderName};
 use reqwest::Client;
 
