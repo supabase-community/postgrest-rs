@@ -280,22 +280,13 @@ impl Builder {
             }
         }
 
-        let mut ascending_string = "desc";
-        if ascending {
-            ascending_string = "asc";
-        }
-
-        let mut nulls_first_string = "nullslast";
-        if nulls_first {
-            nulls_first_string = "nullsfirst";
-        }
-
-        let term = format!(
-            "{}.{}.{}",
-            columns.into(),
-            ascending_string,
-            nulls_first_string
-        );
+        let direction = if ascending { "asc" } else { "desc" };
+        let nulls = if nulls_first {
+            "nullsfirst"
+        } else {
+            "nullslast"
+        };
+        let term = format!("{}.{}.{}", columns.into(), direction, nulls);
         match self.queries.iter_mut().find(|(k, _)| k == &key) {
             Some((_, existing)) => {
                 existing.push(',');
