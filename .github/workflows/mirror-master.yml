@@ -1,0 +1,29 @@
+name: Mirror main to master
+
+# `master` was the default branch before `main` (#79). Users who pin
+# `branch = "master"` in Cargo.toml keep getting the latest commit because
+# this workflow fast-forwards `master` to `main` on every push to `main`.
+#
+# Protect `master` so that only this workflow can push to it. Remove this
+# workflow one deprecation period after the 2.0.0 release (#79, step 5).
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency: mirror-master
+
+jobs:
+  mirror:
+    name: Fast-forward master
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # A plain push (no --force) fails if `master` is not an ancestor of
+      # `main`, so the mirror can never rewrite history.
+      - name: Push main to master
+        run: git push origin "${GITHUB_SHA}:refs/heads/master"

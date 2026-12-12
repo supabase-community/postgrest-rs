@@ -1,6 +1,6 @@
 # postgrest-rs
 
-[![Build](https://github.com/supabase/postgrest-rs/workflows/CI/badge.svg)](https://github.com/supabase/postgrest-rs/actions?query=branch%3Amaster)
+[![Build](https://github.com/supabase-community/postgrest-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/supabase-community/postgrest-rs/actions/workflows/ci.yml?query=branch%3Amain)
 [![Crate](https://img.shields.io/crates/v/postgrest.svg)](https://crates.io/crates/postgrest)
 [![API](https://docs.rs/postgrest/badge.svg)](https://docs.rs/postgrest)
 [![License: Apache-2.0 OR MIT](https://img.shields.io/crates/l/postgrest.svg)](#license)
@@ -220,6 +220,22 @@ let user: User = client
     .single()
     .execute_json()
     .await?;
+```
+
+## Default branch: `main`
+
+The default branch was renamed from `master` to `main`. `master` is kept as a
+read-only mirror, so git dependencies with `branch = "master"` still get the
+latest commit until some time after the 2.0.0 release. Switch to
+`branch = "main"`.
+
+To update a local clone:
+
+```sh
+git branch -m master main
+git fetch origin
+git branch -u origin/main main
+git remote set-head origin -a
 ```
 
 ## Contributing
