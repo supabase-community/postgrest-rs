@@ -278,7 +278,7 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.append_order("order".to_string(), columns.into());
+        self.append_order("order", columns.into());
         self
     }
 
@@ -321,20 +321,28 @@ impl Builder {
             "nullslast"
         };
         let term = format!("{}.{}.{}", columns.into(), direction, nulls);
-        self.append_order(key, term);
+        self.append_order(&key, term);
         self
     }
 
     /// Appends `term` to the `key` order param, so chained order calls send
     /// one param instead of duplicates.
-    fn append_order(&mut self, key: String, term: String) {
-        match self.queries.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, existing)) => {
+    fn append_order(&mut self, key: &str, term: String) {
+        match self.query_mut(key) {
+            Some(existing) => {
                 existing.push(',');
                 existing.push_str(&term);
             }
-            None => self.queries.push((key, term)),
+            None => self.queries.push((key.to_owned(), term)),
         }
+    }
+
+    /// The value of the first `key` query param, if there is one.
+    fn query_mut(&mut self, key: &str) -> Option<&mut String> {
+        self.queries
+            .iter_mut()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
     }
 
     /// Limits the result with the specified `count`, with the `limit` query
@@ -352,15 +360,16 @@ impl Builder {
     ///     .limit(20);
     /// ```
     pub fn limit(mut self, count: usize) -> Self {
-        self.set_query("limit".to_string(), count.to_string());
+        self.set_query("limit", count);
         self
     }
 
     /// Sets the `key` query param, replacing any earlier value.
-    fn set_query(&mut self, key: String, value: String) {
-        match self.queries.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, existing)) => *existing = value,
-            None => self.queries.push((key, value)),
+    fn set_query(&mut self, key: &str, value: impl ToString) {
+        let value = value.to_string();
+        match self.query_mut(key) {
+            Some(existing) => *existing = value,
+            None => self.queries.push((key.to_owned(), value)),
         }
     }
 
@@ -381,7 +390,7 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.set_query(format!("{}.limit", foreign_table.into()), count.to_string());
+        self.set_query(&format!("{}.limit", foreign_table.into()), count);
         self
     }
 
@@ -402,9 +411,13 @@ impl Builder {
     ///     .range(1, 4);
     /// ```
     pub fn range(mut self, low: usize, high: usize) -> Self {
-        let count = high.checked_sub(low).map_or(0, |d| d.saturating_add(1));
-        self.set_query("offset".to_string(), low.to_string());
-        self.set_query("limit".to_string(), count.to_string());
+        let count = if high < low {
+            0
+        } else {
+            (high - low).saturating_add(1)
+        };
+        self.set_query("offset", low);
+        self.set_query("limit", count);
         self
     }
 
