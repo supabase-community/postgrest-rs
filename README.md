@@ -1,6 +1,6 @@
 # postgrest-rs
 
-[![Build](https://github.com/supabase-community/postgrest-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/supabase-community/postgrest-rs/actions/workflows/ci.yml?query=branch%3Amain)
+[![Build](https://github.com/supabase-community/postgrest-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/supabase-community/postgrest-rs/actions/workflows/ci.yml)
 [![Crate](https://img.shields.io/crates/v/postgrest.svg)](https://crates.io/crates/postgrest)
 [![API](https://docs.rs/postgrest/badge.svg)](https://docs.rs/postgrest)
 [![License: Apache-2.0 OR MIT](https://img.shields.io/crates/l/postgrest.svg)](#license)
@@ -224,12 +224,13 @@ let user: User = client
 
 ## Default branch: `main`
 
-The default branch was renamed from `master` to `main`. `master` is kept as a
-read-only mirror, so git dependencies with `branch = "master"` still get the
-latest commit until some time after the 2.0.0 release. Switch to
-`branch = "main"`.
+The default branch moves from `master` to `main`
+([#79](https://github.com/supabase-community/postgrest-rs/issues/79)). After the move,
+`master` is kept as a read-only mirror of `main`, so git dependencies with
+`branch = "master"` still get the latest commit until some time after the
+2.0.0 release. Switch to `branch = "main"`.
 
-To update a local clone:
+To update a local clone after the move:
 
 ```sh
 git branch -m master main
@@ -237,6 +238,9 @@ git fetch origin
 git branch -u origin/main main
 git remote set-head origin -a
 ```
+
+If you already have a local `main`, run `git switch main && git branch -D master`
+instead of the first command.
 
 ## Contributing
 
