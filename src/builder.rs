@@ -181,17 +181,18 @@ impl Builder {
     where
         T: Into<String>,
     {
-        Self::with_headers(url.into(), schema, headers.into(), client)
+        let url = url.into().trim_end_matches('/').to_string();
+        Self::with_headers(url, schema, headers.into(), client)
     }
 
+    /// Like [`Builder::new`], for a `url` that is already joined, such as the
+    /// ones `Postgrest::from` and `Postgrest::rpc` build.
     pub(crate) fn with_headers(
         url: String,
         schema: Option<String>,
         headers: Headers,
         client: Client,
     ) -> Self {
-        let url = url.trim_end_matches('/').to_string();
-
         let mut builder = Builder {
             method: Method::GET,
             url,

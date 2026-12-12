@@ -177,7 +177,7 @@ impl Postgrest {
     where
         T: AsRef<str>,
     {
-        self.builder(format!("{}/{}", self.url, table.as_ref()))
+        self.builder(join_url(&self.url, &[table.as_ref()]))
     }
 
     /// Perform a stored procedure call.
@@ -195,7 +195,7 @@ impl Postgrest {
         T: AsRef<str>,
         U: Into<String>,
     {
-        self.builder(format!("{}/rpc/{}", self.url, function.as_ref()))
+        self.builder(join_url(&self.url, &["rpc", function.as_ref()]))
             .rpc(params)
     }
 
@@ -207,6 +207,25 @@ impl Postgrest {
             self.client.clone(),
         )
     }
+}
+
+/// Appends path `segments` to `base`, percent-encoding each one, so a name
+/// with a space, `?`, `#`, `/` or `%` stays one segment. (URL rules drop the
+/// names `.` and `..`.) Trailing slashes on `base` do not add empty
+/// segments. If `base` is not a valid URL, the segments are joined as text,
+/// and reqwest reports the error when the request is sent.
+fn join_url(base: &str, segments: &[&str]) -> String {
+    let base = base.trim_end_matches('/');
+    reqwest::Url::parse(base)
+        .ok()
+        .and_then(|mut url| {
+            url.path_segments_mut()
+                .ok()?
+                .pop_if_empty()
+                .extend(segments);
+            Some(url.into())
+        })
+        .unwrap_or_else(|| format!("{}/{}", base, segments.join("/")))
 }
 
 #[cfg(test)]
@@ -266,5 +285,59 @@ mod tests {
             .build()
             .build();
         assert!(result.unwrap_err().is_builder());
+    }
+
+    fn sent_url(builder: Builder) -> String {
+        builder.build().build().unwrap().url().as_str().to_owned()
+    }
+
+    #[test]
+    fn base_url_trailing_slash_does_not_change_urls() {
+        for base in [
+            "http://localhost:3000",
+            "http://localhost:3000/",
+            "http://localhost:3000///",
+        ] {
+            let client = Postgrest::new(base);
+            assert_eq!(
+                sent_url(client.from("users")),
+                "http://localhost:3000/users"
+            );
+            assert_eq!(
+                sent_url(client.rpc("add", "{}")),
+                "http://localhost:3000/rpc/add"
+            );
+        }
+    }
+
+    #[test]
+    fn base_url_path_is_kept() {
+        for base in [
+            "https://ref.supabase.co/rest/v1",
+            "https://ref.supabase.co/rest/v1/",
+            "https://ref.supabase.co/rest/v1//",
+        ] {
+            assert_eq!(
+                sent_url(Postgrest::new(base).from("users")),
+                "https://ref.supabase.co/rest/v1/users"
+            );
+        }
+    }
+
+    #[test]
+    fn table_and_function_names_are_percent_encoded() {
+        let client = Postgrest::new(REST_URL);
+        assert_eq!(
+            sent_url(client.from("my table")),
+            "http://localhost:3000/my%20table"
+        );
+        assert_eq!(
+            sent_url(client.from("a?b#c/d")),
+            "http://localhost:3000/a%3Fb%23c%2Fd"
+        );
+        assert_eq!(
+            sent_url(client.rpc("my fn", "{}")),
+            "http://localhost:3000/rpc/my%20fn"
+        );
     }
 }
