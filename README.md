@@ -222,6 +222,12 @@ let user: User = client
     .await?;
 ```
 
+## Supported PostgREST versions
+
+CI runs the integration tests against PostgREST v10.1.2 (the oldest supported
+version), v14.18 (what Supabase runs today) and v16.8 (the latest release).
+Versions in between are expected to work.
+
 ## Default branch: `main`
 
 The default branch moves from `master` to `main`

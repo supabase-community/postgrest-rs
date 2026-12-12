@@ -69,15 +69,7 @@ async fn write_other_schema() -> Result<(), Box<dyn Error>> {
 async fn read_nonexisting_schema() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL).schema("private");
     let resp = client.from("channels").select("*").execute().await?;
-    let body = resp.text().await?;
-    let body = json::parse(&body)?;
-
-    assert_eq!(
-        body["message"],
-        "The schema must be one of the following: public, personal"
-    );
-
-    Ok(())
+    assert_unknown_schema(resp).await
 }
 
 #[tokio::test]
@@ -89,15 +81,7 @@ async fn write_nonexisting_schema() -> Result<(), Box<dyn Error>> {
         .eq("slug", "random")
         .execute()
         .await?;
-    let body = resp.text().await?;
-    let body = json::parse(&body)?;
-
-    assert_eq!(
-        body["message"],
-        "The schema must be one of the following: public, personal"
-    );
-
-    Ok(())
+    assert_unknown_schema(resp).await
 }
 
 #[tokio::test]
@@ -140,13 +124,14 @@ async fn nonexisting_schema_for_rpc() -> Result<(), Box<dyn Error>> {
         .rpc("get_status", "{\"name_param\": \"leroyjenkins\"}")
         .execute()
         .await?;
-    let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    assert_unknown_schema(resp).await
+}
 
-    assert_eq!(
-        body["message"],
-        "The schema must be one of the following: public, personal"
-    );
-
+/// Checks the error for a schema that PostgREST does not expose. The message
+/// changed across PostgREST versions; the status and the code did not.
+async fn assert_unknown_schema(resp: reqwest::Response) -> Result<(), Box<dyn Error>> {
+    assert_eq!(resp.status().as_u16(), 406);
+    let body = json::parse(&resp.text().await?)?;
+    assert_eq!(body["code"], "PGRST106");
     Ok(())
 }
