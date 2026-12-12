@@ -412,3 +412,20 @@ async fn in_filter_with_reserved_characters() -> Result<(), Box<dyn Error>> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn base_url_with_trailing_slash() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(format!("{REST_URL}/"));
+    let resp = client
+        .from("users")
+        .select("username")
+        .eq("username", "supabot")
+        .execute()
+        .await?;
+    assert_eq!(resp.status().as_u16(), 200);
+    let body = json::parse(&resp.text().await?)?;
+
+    assert_eq!(body[0]["username"], "supabot");
+
+    Ok(())
+}
