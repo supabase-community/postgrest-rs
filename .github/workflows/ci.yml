@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    # Remove `master` once it is renamed to `main` (#79). After that, only the
+    # mirror workflow pushes to it, and its pushes do not start CI.
+    branches: [main, master]
   pull_request:
 
 jobs:
