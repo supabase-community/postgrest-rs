@@ -20,7 +20,73 @@ pub struct Builder {
     client: Client,
 }
 
-// TODO: Test Unicode support
+/// Output format of an execution plan. See [`Builder::explain_with_options`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlanFormat {
+    /// `application/vnd.pgrst.plan+json`
+    #[default]
+    Json,
+    /// `application/vnd.pgrst.plan+text`
+    Text,
+}
+
+/// Options for [`Builder::explain_with_options`]. They map to the
+/// PostgreSQL `EXPLAIN` options that PostgREST supports.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExplainOptions {
+    /// Output format of the plan. Defaults to JSON.
+    pub format: PlanFormat,
+    /// Run the query and show actual run times (`EXPLAIN ANALYZE`).
+    ///
+    /// Note: with `analyze`, PostgreSQL runs the query, including writes.
+    pub analyze: bool,
+    /// Show additional information (`VERBOSE`).
+    pub verbose: bool,
+    /// Show modified configuration parameters (`SETTINGS`).
+    pub settings: bool,
+    /// Show buffer usage (`BUFFERS`).
+    pub buffers: bool,
+    /// Show WAL record generation (`WAL`).
+    pub wal: bool,
+    /// The media type to get the plan for, for example `"text/csv"`.
+    /// PostgREST defaults to `application/json`.
+    /// Characters that are not allowed in a quoted header parameter are
+    /// removed.
+    pub for_media_type: Option<String>,
+}
+
+impl ExplainOptions {
+    fn to_accept_header(&self) -> String {
+        let format = match self.format {
+            PlanFormat::Json => "json",
+            PlanFormat::Text => "text",
+        };
+        let mut value = format!("application/vnd.pgrst.plan+{}", format);
+        if let Some(media_type) = &self.for_media_type {
+            let media_type: String = media_type
+                .chars()
+                .filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '\\')
+                .collect();
+            value.push_str(&format!("; for=\"{}\"", media_type));
+        }
+        let options: Vec<&str> = [
+            (self.analyze, "analyze"),
+            (self.verbose, "verbose"),
+            (self.settings, "settings"),
+            (self.buffers, "buffers"),
+            (self.wal, "wal"),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| *name)
+        .collect();
+        if !options.is_empty() {
+            value.push_str(&format!("; options={}", options.join("|")));
+        }
+        value
+    }
+}
+
 impl Builder {
     /// Creates a new `Builder` with the specified `schema`.
     pub fn new<T>(url: T, schema: Option<String>, headers: HeaderMap, client: Client) -> Self
@@ -407,6 +473,103 @@ impl Builder {
         self
     }
 
+    /// Asks PostgREST to return the response as CSV (`Accept: text/csv`).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .csv();
+    /// ```
+    pub fn csv(mut self) -> Self {
+        self.headers
+            .insert("Accept", HeaderValue::from_static("text/csv"));
+        self
+    }
+
+    /// Asks PostgREST to return the response as GeoJSON
+    /// (`Accept: application/geo+json`).
+    ///
+    /// # Note
+    ///
+    /// The table or view must have a PostGIS `geometry` or `geography`
+    /// column.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("shops")
+    ///     .select("*")
+    ///     .geojson();
+    /// ```
+    pub fn geojson(mut self) -> Self {
+        self.headers
+            .insert("Accept", HeaderValue::from_static("application/geo+json"));
+        self
+    }
+
+    /// Asks PostgREST for the execution plan of the request in JSON format,
+    /// instead of its result. Same as
+    /// `explain_with_options(ExplainOptions::default())`.
+    ///
+    /// # Note
+    ///
+    /// The server must have `db-plan-enabled` set to `true`.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .explain();
+    /// ```
+    pub fn explain(self) -> Self {
+        self.explain_with_options(ExplainOptions::default())
+    }
+
+    /// Asks PostgREST for the execution plan of the request, with `EXPLAIN`
+    /// options. See [`ExplainOptions`].
+    ///
+    /// # Note
+    ///
+    /// The server must have `db-plan-enabled` set to `true`.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::{ExplainOptions, PlanFormat, Postgrest};
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .explain_with_options(ExplainOptions {
+    ///         format: PlanFormat::Text,
+    ///         analyze: true,
+    ///         verbose: true,
+    ///         ..Default::default()
+    ///     });
+    /// ```
+    pub fn explain_with_options(mut self, options: ExplainOptions) -> Self {
+        let value = HeaderValue::from_str(&options.to_accept_header())
+            .expect("explain Accept header is always valid ASCII");
+        self.headers.insert("Accept", value);
+        self
+    }
+
     /// Performs an INSERT of the `body` (in JSON) into the table.
     ///
     /// # Example
@@ -722,5 +885,73 @@ mod tests {
         assert!(queries.contains(&("channel_id".into(), "gte.1".into())));
 
         Ok(())
+    }
+
+    #[test]
+    fn csv_assert_accept_header() {
+        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new()).csv();
+        assert_eq!(builder.headers.get("Accept").unwrap(), "text/csv");
+    }
+
+    #[test]
+    fn geojson_assert_accept_header() {
+        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new()).geojson();
+        assert_eq!(
+            builder.headers.get("Accept").unwrap(),
+            "application/geo+json"
+        );
+    }
+
+    #[test]
+    fn explain_assert_accept_header() {
+        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new()).explain();
+        assert_eq!(
+            builder.headers.get("Accept").unwrap(),
+            "application/vnd.pgrst.plan+json"
+        );
+    }
+
+    #[test]
+    fn explain_with_all_options_assert_accept_header() {
+        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+            .explain_with_options(ExplainOptions {
+                format: PlanFormat::Text,
+                analyze: true,
+                verbose: true,
+                settings: true,
+                buffers: true,
+                wal: true,
+                for_media_type: Some("text/csv".into()),
+            });
+        assert_eq!(
+            builder.headers.get("Accept").unwrap(),
+            "application/vnd.pgrst.plan+text; for=\"text/csv\"; options=analyze|verbose|settings|buffers|wal"
+        );
+    }
+
+    #[test]
+    fn explain_strips_invalid_for_characters() {
+        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+            .explain_with_options(ExplainOptions {
+                for_media_type: Some("text/\"csv\"\n".into()),
+                ..Default::default()
+            });
+        assert_eq!(
+            builder.headers.get("Accept").unwrap(),
+            "application/vnd.pgrst.plan+json; for=\"text/csv\""
+        );
+    }
+
+    #[test]
+    fn unicode_filter_value_and_column() {
+        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+            .select("名前,住所")
+            .eq("名前", "日本語");
+        assert!(builder
+            .queries
+            .contains(&("select".into(), "名前,住所".into())));
+        assert!(builder
+            .queries
+            .contains(&("名前".into(), "eq.日本語".into())));
     }
 }

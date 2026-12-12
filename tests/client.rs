@@ -193,3 +193,39 @@ async fn rpc() -> Result<(), Box<dyn Error>> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn csv_response() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let resp = client
+        .from("users")
+        .select("username")
+        .eq("username", "kiwicopple")
+        .csv()
+        .execute()
+        .await?;
+    assert!(resp.status().is_success());
+    assert!(resp.headers()["content-type"]
+        .to_str()?
+        .starts_with("text/csv"));
+    let body = resp.text().await?;
+    assert_eq!(body.trim(), "username\nkiwicopple");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn explain_plan() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let resp = client
+        .from("users")
+        .select("username")
+        .explain()
+        .execute()
+        .await?;
+    assert!(resp.status().is_success(), "status {}", resp.status());
+    let body = json::parse(&resp.text().await?)?;
+    assert!(body[0]["Plan"].is_object());
+
+    Ok(())
+}
