@@ -37,15 +37,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Keep in sync with `rust-version` in Cargo.toml.
+      - name: Read rust-version
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
       - name: Set up toolchain
-        uses: dtolnay/rust-toolchain@1.85
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Build
-        run: cargo build --all-features
+      - name: Check
+        run: cargo check --all-features
 
       - name: Run unit tests
         run: cargo test --all-features --lib
