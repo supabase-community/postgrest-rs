@@ -14,12 +14,12 @@ rust-version = "1.85"
 [features]
 ## Typed request bodies and responses with serde:
 ## `insert_json`, `upsert_json`, `update_json`, `rpc_json` and `execute_json`.
-serde = ["dep:serde", "dep:serde_json"]
+serde = []
 
 [dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["query", "rustls"] }
-serde = { version = "1", optional = true, features = ["derive"] }
-serde_json = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

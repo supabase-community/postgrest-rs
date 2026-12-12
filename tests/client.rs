@@ -1,4 +1,4 @@
-use postgrest::Postgrest;
+use postgrest::{Postgrest, PostgrestError};
 
 use serde_json::{Value, json};
 use std::error::Error;
@@ -380,7 +380,10 @@ async fn invalid_auth_token_is_an_execute_error() {
         .execute()
         .await;
 
-    assert!(result.unwrap_err().is_builder());
+    assert!(
+        matches!(&result, Err(PostgrestError::Request(e)) if e.is_builder()),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]

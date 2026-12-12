@@ -77,18 +77,18 @@
 #![warn(missing_docs)]
 
 mod builder;
+mod error;
 mod filter;
 #[cfg(feature = "serde")]
 mod serde_support;
 
 use builder::Headers;
 pub use builder::{Builder, ExplainOptions, PlanFormat};
+pub use error::{ApiError, PostgrestError};
 /// The `reqwest` version this crate uses, to build the client for
 /// [`Postgrest::with_client`] without a version mismatch.
 pub use reqwest;
 use reqwest::Client;
-#[cfg(feature = "serde")]
-pub use serde_support::{ApiError, PostgrestError};
 
 /// A PostgREST client: the base URL, the schema and the headers sent with
 /// every request. [`Postgrest::from`] and [`Postgrest::rpc`] start a
