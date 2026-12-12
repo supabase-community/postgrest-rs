@@ -87,7 +87,7 @@ async fn insert() -> Result<(), Box<dyn Error>> {
         .await?;
     let status = resp.status();
 
-    assert_eq!(status.as_u16(), 201);
+    assert_eq!(status, 201);
 
     Ok(())
 }
@@ -160,7 +160,7 @@ async fn update() -> Result<(), Box<dyn Error>> {
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
 
-    assert_eq!(status.as_u16(), 200);
+    assert_eq!(status, 200);
     assert_eq!(body[0]["status"], "ONLINE");
 
     Ok(())
@@ -177,7 +177,7 @@ async fn delete() -> Result<(), Box<dyn Error>> {
         .await?;
     let status = resp.status();
 
-    assert_eq!(status.as_u16(), 200);
+    assert_eq!(status, 200);
 
     Ok(())
 }
@@ -207,12 +207,8 @@ async fn csv_response() -> Result<(), Box<dyn Error>> {
         .csv()
         .execute_raw()
         .await?;
-    assert!(resp.status().is_success());
-    assert!(
-        resp.headers()["content-type"]
-            .to_str()?
-            .starts_with("text/csv")
-    );
+    assert!(resp.is_success());
+    assert!(resp.header("content-type").unwrap().starts_with("text/csv"));
     let body = resp.text().await?;
     assert_eq!(body.trim(), "username\nkiwicopple");
 
@@ -228,7 +224,7 @@ async fn explain_plan() -> Result<(), Box<dyn Error>> {
         .explain()
         .execute_raw()
         .await?;
-    assert!(resp.status().is_success(), "status {}", resp.status());
+    assert!(resp.is_success(), "status {}", resp.status());
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
     assert!(body[0]["Plan"].is_object());
 
@@ -246,7 +242,7 @@ async fn chained_order_with_options() -> Result<(), Box<dyn Error>> {
         .order_with_options("id", None::<&str>, false, false)
         .execute_raw()
         .await?;
-    assert!(resp.status().is_success(), "status {}", resp.status());
+    assert!(resp.is_success(), "status {}", resp.status());
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body[0]["id"], 2);
@@ -264,8 +260,8 @@ async fn insert_with_count_keeps_representation() -> Result<(), Box<dyn Error>> 
         .exact_count()
         .execute_raw()
         .await?;
-    assert_eq!(resp.status().as_u16(), 201);
-    assert_eq!(resp.headers()["content-range"], "*/1");
+    assert_eq!(resp.status(), 201);
+    assert_eq!(resp.header("content-range").unwrap(), "*/1");
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body[0]["message"], "counted");
@@ -283,8 +279,8 @@ async fn select_with_count_returns_all_rows() -> Result<(), Box<dyn Error>> {
         .exact_count()
         .execute_raw()
         .await?;
-    assert_eq!(resp.status().as_u16(), 200);
-    assert_eq!(resp.headers()["content-range"], "0-1/2");
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.header("content-range").unwrap(), "0-1/2");
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body.as_array().map(Vec::len), Some(2));
@@ -303,8 +299,8 @@ async fn select_with_limit_and_count() -> Result<(), Box<dyn Error>> {
         .exact_count()
         .execute_raw()
         .await?;
-    assert!(resp.status().is_success(), "status {}", resp.status());
-    assert_eq!(resp.headers()["content-range"], "0-0/2");
+    assert!(resp.is_success(), "status {}", resp.status());
+    assert_eq!(resp.header("content-range").unwrap(), "0-0/2");
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body.as_array().map(Vec::len), Some(1));
@@ -322,8 +318,8 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
         .exact_count()
         .execute_raw()
         .await?;
-    assert_eq!(update.status().as_u16(), 200, "update");
-    assert_eq!(update.headers()["content-range"], "*/0");
+    assert_eq!(update.status(), 200, "update");
+    assert_eq!(update.header("content-range").unwrap(), "*/0");
 
     let delete = client
         .from("messages")
@@ -332,8 +328,8 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
         .exact_count()
         .execute_raw()
         .await?;
-    assert_eq!(delete.status().as_u16(), 200, "delete");
-    assert_eq!(delete.headers()["content-range"], "*/0");
+    assert_eq!(delete.status(), 200, "delete");
+    assert_eq!(delete.header("content-range").unwrap(), "*/0");
 
     Ok(())
 }
@@ -347,7 +343,7 @@ async fn limit_zero_returns_no_rows() -> Result<(), Box<dyn Error>> {
         .limit(0)
         .execute_raw()
         .await?;
-    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.status(), 200);
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body, json!([]));
@@ -365,7 +361,7 @@ async fn range_returns_rows_in_range() -> Result<(), Box<dyn Error>> {
         .range(1, 1)
         .execute_raw()
         .await?;
-    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.status(), 200);
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body.as_array().map(Vec::len), Some(1));
@@ -398,7 +394,7 @@ async fn in_filter_with_reserved_characters() -> Result<(), Box<dyn Error>> {
         .upsert_raw(row.to_string())
         .execute_raw()
         .await?;
-    assert!(upsert.status().is_success(), "upsert {}", upsert.status());
+    assert!(upsert.is_success(), "upsert {}", upsert.status());
 
     let resp = client
         .from("users")
@@ -409,7 +405,7 @@ async fn in_filter_with_reserved_characters() -> Result<(), Box<dyn Error>> {
         )
         .execute_raw()
         .await?;
-    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.status(), 200);
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
     let mut usernames: Vec<String> = body
         .as_array()
@@ -435,7 +431,7 @@ async fn base_url_with_trailing_slash() -> Result<(), Box<dyn Error>> {
         .eq("username", "supabot")
         .execute_raw()
         .await?;
-    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.status(), 200);
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body[0]["username"], "supabot");

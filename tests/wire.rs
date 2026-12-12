@@ -331,15 +331,14 @@ async fn response_format_methods_set_accept() {
 
 #[tokio::test]
 async fn explain_with_options_sets_accept() {
-    let options = ExplainOptions {
-        format: PlanFormat::Text,
-        analyze: true,
-        verbose: true,
-        settings: true,
-        buffers: true,
-        wal: true,
-        for_media_type: Some("text/csv".to_string()),
-    };
+    let options = ExplainOptions::default()
+        .format(PlanFormat::Text)
+        .analyze(true)
+        .verbose(true)
+        .settings(true)
+        .buffers(true)
+        .wal(true)
+        .for_media_type("text/csv");
     let request = sent(|client| client.from("users").explain_with_options(options)).await;
 
     assert_eq!(
@@ -362,14 +361,13 @@ async fn rpc_posts_the_params() {
 }
 
 #[tokio::test]
-async fn builder_new_and_build() {
+async fn build_returns_the_reqwest_request() {
     let server = server().await;
-    let mut headers = HeaderMap::new();
-    headers.insert("apikey", "anon-key".parse().unwrap());
-    let url = format!("{}/rpc/add/", server.uri());
 
-    Builder::new(url, Some("personal".to_string()), headers, Client::new())
-        .insert_raw("{}")
+    Postgrest::new(server.uri())
+        .schema("personal")
+        .insert_header("apikey", "anon-key")
+        .rpc_raw("add", "{}")
         .build()
         .expect("request is built")
         .send()
@@ -430,7 +428,7 @@ async fn execute_turns_an_error_status_into_an_api_error() {
 
     let error = result.unwrap_err();
     let error = error.api().expect("a PostgREST error");
-    assert_eq!(error.status.as_u16(), 409);
+    assert_eq!(error.status, 409);
     assert_eq!(error.code.as_deref(), Some("23505"));
     assert_eq!(error.body, body);
 }
@@ -445,7 +443,7 @@ async fn send_returns_an_error_status_as_a_response() {
         .await
         .expect("request is sent");
 
-    assert_eq!(resp.status().as_u16(), 409);
+    assert_eq!(resp.status(), 409);
 }
 
 #[derive(Serialize)]

@@ -9,11 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
-- reqwest is now 0.13 (was 0.11). The reqwest types in the public API (the
-  `RequestBuilder` from `Builder::build`, the `Response` from
-  `Builder::execute_raw` and `Builder::send`, the `Error` in
-  `PostgrestError::Request`, and the `HeaderMap` and `Client` that
-  `Builder::new` takes) are the 0.13 types.
+- reqwest is now 0.13 (was 0.11), and its types are no longer part of the
+  main API ([#89](https://github.com/supabase-community/postgrest-rs/issues/89)):
+  - `execute_raw()` and `send()` return `postgrest::Response`, with
+    `status() -> u16`, `is_success()`, `header(name)`, `text()`,
+    `bytes() -> Vec<u8>`, `json::<T>()` and `into_reqwest()`. For the other
+    reqwest response methods (`headers()`, `url()`, `bytes()` as `Bytes`, ...),
+    call `into_reqwest()` first.
+  - `PostgrestError::Request` holds a `postgrest::RequestError`, with
+    `is_timeout()`, `is_connect()`, `is_builder()`, `is_body()` and
+    `as_reqwest()`. `From<reqwest::Error> for PostgrestError` is removed: map
+    a reqwest error yourself instead of using `?`.
+  - `ApiError::status` is a `u16`.
+  - `Builder::new` is no longer public: start requests with
+    `Postgrest::from` and `Postgrest::rpc`.
+
+  reqwest types remain only in documented escape hatches
+  (`Postgrest::with_client`, `Builder::build`, `Response::into_reqwest`,
+  `RequestError::as_reqwest`, and the `postgrest::reqwest` re-export). They do
+  not follow this crate's semver.
+- `ApiError`, `PlanFormat` and `ExplainOptions` are `#[non_exhaustive]`, so
+  later releases can add fields and variants. The `ExplainOptions` fields are
+  private: build it with `ExplainOptions::default().format(..).analyze(..)`
+  instead of a struct literal
+  ([#89](https://github.com/supabase-community/postgrest-rs/issues/89)).
 - The minimum supported Rust version is 1.85, the minimum of reqwest 0.13.
 - Table and function names are percent-encoded as one path segment
   ([#78](https://github.com/supabase-community/postgrest-rs/issues/78)).

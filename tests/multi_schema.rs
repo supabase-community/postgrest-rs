@@ -1,8 +1,7 @@
 mod common;
 
 use common::{REST_URL, api_error};
-use postgrest::reqwest::Response;
-use postgrest::{Postgrest, PostgrestError};
+use postgrest::{Postgrest, PostgrestError, Response};
 
 use serde_json::{Value, json};
 use std::error::Error;
@@ -135,6 +134,6 @@ async fn nonexisting_schema_for_rpc() -> Result<(), Box<dyn Error>> {
 #[track_caller]
 fn assert_unknown_schema(result: Result<Response, PostgrestError>) {
     let error = api_error(result);
-    assert_eq!(error.status.as_u16(), 406);
+    assert_eq!(error.status, 406);
     assert_eq!(error.code.as_deref(), Some("PGRST106"));
 }

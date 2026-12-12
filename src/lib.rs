@@ -90,14 +90,21 @@
 mod builder;
 mod error;
 mod filter;
+mod response;
 
 use builder::Headers;
 pub use builder::{Builder, ExplainOptions, PlanFormat};
-pub use error::{ApiError, PostgrestError};
+pub use error::{ApiError, PostgrestError, RequestError};
 /// The `reqwest` version this crate uses, to build the client for
 /// [`Postgrest::with_client`] without a version mismatch.
+///
+/// reqwest types appear only in escape hatches: [`Postgrest::with_client`],
+/// [`Builder::build`], [`Response::into_reqwest`] and
+/// [`RequestError::as_reqwest`]. They do not follow this crate's semver: a
+/// minor release of this crate can move to a new reqwest major version.
 pub use reqwest;
 use reqwest::Client;
+pub use response::Response;
 use serde::Serialize;
 
 /// A PostgREST client: the base URL, the schema and the headers sent with
@@ -136,6 +143,7 @@ impl Postgrest {
     ///
     /// Use it to set timeouts, proxies, TLS roots or connection pool options,
     /// or to share one connection pool with the rest of your application.
+    /// An escape hatch: see [`postgrest::reqwest`](crate::reqwest).
     ///
     /// # Example
     ///
