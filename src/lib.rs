@@ -140,8 +140,9 @@ impl Postgrest {
     /// Add arbitrary headers to the request. For instance when you may want to connect
     /// through an API gateway that needs an API key header.
     ///
-    /// If the name or the value is not a valid header, every request from this
-    /// client returns an error from [`Builder::execute`].
+    /// If the name or the value is not a valid header, requests from this
+    /// client return an error from [`Builder::execute`], until a later call
+    /// sets a valid value for the same header.
     ///
     /// # Example
     ///

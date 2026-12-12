@@ -1,41 +1,56 @@
+use std::fmt;
+
 pub use reqwest::Error;
 use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
     Client, Method, RequestBuilder, Response,
 };
 
-/// Request headers, plus the first header given with an invalid name or
-/// value. The invalid pair becomes a request error in [`Headers::apply`]
-/// instead of a panic.
-#[derive(Clone, Debug, Default)]
+/// Request headers, plus the headers given with an invalid name or value.
+/// An invalid header becomes a request error in [`Headers::apply`] instead
+/// of a panic. As in a `HeaderMap`, the last value for a name wins, so a
+/// later valid value fixes an invalid one.
+#[derive(Clone, Default)]
 pub(crate) struct Headers {
     pub(crate) map: HeaderMap,
-    invalid: Option<(String, String)>,
+    invalid: Vec<(String, String)>,
 }
 
 impl From<HeaderMap> for Headers {
     fn from(map: HeaderMap) -> Self {
-        Headers { map, invalid: None }
+        Headers {
+            map,
+            invalid: Vec::new(),
+        }
+    }
+}
+
+// Shows only the names of invalid headers: their values can be tokens.
+impl fmt::Debug for Headers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let invalid_names: Vec<&str> = self.invalid.iter().map(|(n, _)| n.as_str()).collect();
+        f.debug_struct("Headers")
+            .field("map", &self.map)
+            .field("invalid_names", &invalid_names)
+            .finish()
     }
 }
 
 impl Headers {
     /// Inserts a header given as user strings.
     pub(crate) fn insert_user(&mut self, name: &str, value: &str) {
+        self.invalid.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
         match (HeaderName::try_from(name), HeaderValue::try_from(value)) {
             (Ok(name), Ok(value)) => {
                 self.map.insert(name, value);
             }
-            _ => {
-                self.invalid
-                    .get_or_insert_with(|| (name.to_owned(), value.to_owned()));
-            }
+            _ => self.invalid.push((name.to_owned(), value.to_owned())),
         }
     }
 
     fn apply(self, request: RequestBuilder) -> RequestBuilder {
         let request = request.headers(self.map);
-        match self.invalid {
+        match self.invalid.into_iter().next() {
             // reqwest rejects the invalid pair and keeps the error until the
             // request is built or sent.
             Some((name, value)) => request.header(name, value),
@@ -864,6 +879,33 @@ mod tests {
         assert!(error.is_builder());
         // The error must not echo the secret token.
         assert!(!format!("{error} {error:?}").contains("s3cr3t"));
+    }
+
+    #[test]
+    fn debug_does_not_print_invalid_header_value() {
+        let builder = table_builder().auth("s3cr3t\ntoken");
+        assert!(!format!("{builder:?}").contains("s3cr3t"));
+    }
+
+    #[test]
+    fn later_valid_value_replaces_invalid_header() {
+        let request = table_builder()
+            .auth("bad\ntoken")
+            .auth("good")
+            .build()
+            .build()
+            .unwrap();
+        assert_eq!(request.headers()["Authorization"], "Bearer good");
+    }
+
+    #[test]
+    fn fixing_one_invalid_header_keeps_the_other_error() {
+        let mut headers = Headers::default();
+        headers.insert_user("a", "bad\n");
+        headers.insert_user("b", "bad\n");
+        headers.insert_user("A", "good");
+        let request = headers.apply(Client::new().get(TABLE_URL)).build();
+        assert!(request.unwrap_err().is_builder());
     }
 
     #[test]
