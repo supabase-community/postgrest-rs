@@ -1,15 +1,14 @@
 [package]
 name = "postgrest"
 version = "2.0.0"
-authors = ["Bobbie Soedirgo <bobbie@soedirgo.dev>"]
 description = "PostgREST client-side library"
-homepage = "https://github.com/supabase/postgrest-rs"
-repository = "https://github.com/supabase/postgrest-rs"
+homepage = "https://github.com/supabase-community/postgrest-rs"
+repository = "https://github.com/supabase-community/postgrest-rs"
 readme = "README.md"
 license = "Apache-2.0 OR MIT"
 keywords = ["postgres", "postgrest", "rest", "api"]
 categories = ["development-tools"]
-edition = "2021"
+edition = "2024"
 rust-version = "1.85"
 
 [features]

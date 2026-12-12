@@ -264,6 +264,9 @@ Contributions are welcome! There might be some features you want in, or some
 unclear documentation, or a bug—either way, feel free to create an issue, and
 we'll work it out!
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run the tests and write
+commit messages, and [SECURITY.md](SECURITY.md) to report a vulnerability.
+
 Boring stuff below.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted

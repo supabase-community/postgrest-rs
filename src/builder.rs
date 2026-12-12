@@ -2,8 +2,8 @@ use std::fmt;
 
 pub use reqwest::Error;
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Client, Method, RequestBuilder, Response,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
 
 /// Request headers, plus the headers given with an invalid name or value.
@@ -59,7 +59,8 @@ impl Headers {
     }
 }
 
-/// QueryBuilder struct
+/// Builds one request: filters, modifiers and the body. Send it with
+/// [`Builder::execute`], or get the `reqwest` request with [`Builder::build`].
 #[derive(Clone, Debug)]
 pub struct Builder {
     method: Method,
@@ -953,18 +954,22 @@ mod tests {
         let client = Client::new();
         let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).select("some_table");
         assert_eq!(builder.method, Method::GET);
-        assert!(builder
-            .queries
-            .contains(&("select".to_string(), "some_table".to_string())));
+        assert!(
+            builder
+                .queries
+                .contains(&("select".to_string(), "some_table".to_string()))
+        );
     }
 
     #[test]
     fn order_assert_query() {
         let client = Client::new();
         let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).order("id");
-        assert!(builder
-            .queries
-            .contains(&("order".to_string(), "id".to_string())));
+        assert!(
+            builder
+                .queries
+                .contains(&("order".to_string(), "id".to_string()))
+        );
     }
 
     #[test]
@@ -976,9 +981,11 @@ mod tests {
             true,
             false,
         );
-        assert!(builder
-            .queries
-            .contains(&("cities.order".to_string(), "name.asc.nullslast".to_string())));
+        assert!(
+            builder
+                .queries
+                .contains(&("cities.order".to_string(), "name.asc.nullslast".to_string()))
+        );
     }
 
     fn query_values<'a>(builder: &'a Builder, key: &str) -> Vec<&'a str> {
@@ -1282,11 +1289,15 @@ mod tests {
         let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
             .select("名前,住所")
             .eq("名前", "日本語");
-        assert!(builder
-            .queries
-            .contains(&("select".into(), "名前,住所".into())));
-        assert!(builder
-            .queries
-            .contains(&("名前".into(), "eq.日本語".into())));
+        assert!(
+            builder
+                .queries
+                .contains(&("select".into(), "名前,住所".into()))
+        );
+        assert!(
+            builder
+                .queries
+                .contains(&("名前".into(), "eq.日本語".into()))
+        );
     }
 }

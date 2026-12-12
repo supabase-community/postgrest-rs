@@ -4,8 +4,8 @@
 //! The integration tests in `client.rs` need a running PostgREST; these do not.
 
 use postgrest::{Builder, ExplainOptions, PlanFormat, Postgrest};
-use reqwest::{header::HeaderMap, Client};
-use wiremock::{matchers::any, Mock, MockServer, Request, ResponseTemplate};
+use reqwest::{Client, header::HeaderMap};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::any};
 
 /// A builder method that takes no arguments, such as `Builder::csv`.
 type Modifier = fn(Builder) -> Builder;
