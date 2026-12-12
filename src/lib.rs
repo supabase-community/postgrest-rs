@@ -91,7 +91,8 @@ pub use serde_support::{ApiError, PostgrestError};
 /// every request. [`Postgrest::from`] and [`Postgrest::rpc`] start a
 /// [`Builder`] for one request.
 ///
-/// Cloning is cheap: the HTTP client inside is shared.
+/// A clone shares the HTTP client and its connection pool, and copies the
+/// URL, the schema and the headers.
 #[derive(Clone, Debug)]
 pub struct Postgrest {
     url: String,

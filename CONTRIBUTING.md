@@ -42,9 +42,12 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
 cargo check --all-targets --no-default-features
 ```
 
-CI also runs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny),
-[cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) and the
-tests on the minimum supported Rust version (`rust-version` in `Cargo.toml`).
+CI also runs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and
+[cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks). On the
+minimum supported Rust version (`rust-version` in `Cargo.toml`), the `msrv` job
+checks every target and runs the unit tests and doctests. It resolves
+dependencies with `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback` and pins
+the dev-dependencies that do not build there; see the job for the commands.
 
 Every public item needs a doc comment (`#![warn(missing_docs)]`). A new or
 changed builder method needs a test in `tests/wire.rs` that checks the request
