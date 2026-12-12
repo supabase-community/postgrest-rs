@@ -461,3 +461,18 @@ async fn referenced_options_apply_to_the_embedded_rows() -> Result<(), Box<dyn E
 
     Ok(())
 }
+
+#[tokio::test]
+async fn head_with_count_returns_only_the_count() -> Result<(), Box<dyn Error>> {
+    let resp = Postgrest::new(REST_URL)
+        .from("channels")
+        .select("*")
+        .exact_count()
+        .head()
+        .execute_raw()
+        .await?;
+
+    assert_eq!(resp.count(), Some(2));
+    assert_eq!(resp.text().await?, "");
+    Ok(())
+}

@@ -570,3 +570,33 @@ async fn execute_sends_the_request_and_parses_the_response() {
     assert_eq!(request.method.as_str(), "GET");
     assert_query(&request, &[("select", "name")]);
 }
+
+#[tokio::test]
+async fn count_reads_the_total_of_content_range() {
+    let cases = [
+        (Some("0-24/3573"), Some(3573)),
+        (Some("*/0"), Some(0)),
+        (Some("0-24/*"), None),
+        (None, None),
+    ];
+    for (content_range, expected) in cases {
+        let mut response = ResponseTemplate::new(200);
+        if let Some(value) = content_range {
+            response = response.insert_header("Content-Range", value);
+        }
+        let server = server_responding(response).await;
+        let resp = Postgrest::new(server.uri())
+            .from("users")
+            .send()
+            .await
+            .expect("request is sent");
+        assert_eq!(resp.count(), expected, "{content_range:?}");
+    }
+}
+
+#[tokio::test]
+async fn head_sends_a_head_request() {
+    let request = sent(|client| client.from("users").select("*").exact_count().head()).await;
+    assert_eq!(request.method.as_str(), "HEAD");
+    assert_eq!(header(&request, "prefer"), Some("count=exact"));
+}

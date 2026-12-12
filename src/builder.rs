@@ -686,6 +686,32 @@ impl Builder {
         self.set_query(&param_key(table, "limit"), count);
     }
 
+    /// Sends a `HEAD` request: the response has the headers of a read,
+    /// such as the count of [`Builder::exact_count`], but no rows.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let users = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .exact_count()
+    ///     .head()
+    ///     .execute_raw()
+    ///     .await?
+    ///     .count();
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn head(mut self) -> Self {
+        self.method = Method::HEAD;
+        self
+    }
+
     fn count(mut self, method: &'static str) -> Self {
         self.prefer.count = Some(method);
         self
@@ -693,8 +719,8 @@ impl Builder {
 
     /// Retrieves the (accurate) total size of the result.
     ///
-    /// The rows are still returned. The total is in the `Content-Range`
-    /// response header, for example `0-24/3573`.
+    /// The rows are still returned, unless you add [`Builder::head`]. Read
+    /// the total with [`Response::count`].
     ///
     /// # Example
     ///

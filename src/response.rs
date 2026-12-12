@@ -35,6 +35,19 @@ impl Response {
         self.inner.headers().get(name)?.to_str().ok()
     }
 
+    /// The total number of rows, from the `Content-Range` header (`0-24/3573`
+    /// or `*/3573`). PostgREST sends it with [`Builder::exact_count`],
+    /// [`Builder::planned_count`] or [`Builder::estimated_count`]; without
+    /// one of them, or when the total is unknown (`0-24/*`), this is `None`.
+    ///
+    /// [`Builder::exact_count`]: crate::Builder::exact_count
+    /// [`Builder::planned_count`]: crate::Builder::planned_count
+    /// [`Builder::estimated_count`]: crate::Builder::estimated_count
+    pub fn count(&self) -> Option<u64> {
+        let (_, total) = self.header("content-range")?.split_once('/')?;
+        total.parse().ok()
+    }
+
     /// Reads the body as text.
     pub async fn text(self) -> Result<String, PostgrestError> {
         self.inner.text().await.map_err(PostgrestError::request)
