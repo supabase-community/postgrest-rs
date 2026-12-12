@@ -159,3 +159,44 @@ async fn maybe_single_update_with_no_row_is_none() -> Result<(), PostgrestError>
     assert!(message.is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn maybe_single_delete_of_many_rows_rolls_back() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Postgrest::new(REST_URL);
+    let text = "maybe_single rollback";
+    let row = NewMessage {
+        message: text,
+        channel_id: 1,
+        username: "supabot",
+    };
+    let _: Vec<Message> = client
+        .from("messages")
+        .insert(&[&row, &row])
+        .execute()
+        .await?;
+
+    let result = client
+        .from("messages")
+        .eq("message", text)
+        .delete()
+        .maybe_single()
+        .execute::<Option<Message>>()
+        .await;
+    assert_eq!(api_error(result).code.as_deref(), Some("PGRST116"));
+
+    let left: Vec<Message> = client
+        .from("messages")
+        .select("id,message")
+        .eq("message", text)
+        .execute()
+        .await?;
+    assert_eq!(left.len(), 2);
+
+    let _: Vec<Message> = client
+        .from("messages")
+        .eq("message", text)
+        .delete()
+        .execute()
+        .await?;
+    Ok(())
+}
