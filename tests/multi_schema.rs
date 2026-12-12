@@ -1,8 +1,6 @@
-#[macro_use]
-extern crate json; // array!, object!, value!
-
 use postgrest::Postgrest;
 
+use serde_json::{json, Value};
 use std::error::Error;
 
 const REST_URL: &str = "http://localhost:3000";
@@ -17,9 +15,9 @@ async fn read_other_schema() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
-    assert_eq!(body, array![]);
+    assert_eq!(body, json!([]));
 
     let other_client = Postgrest::new(REST_URL).schema("personal");
     let other_resp = other_client
@@ -29,9 +27,9 @@ async fn read_other_schema() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let other_body = other_resp.text().await?;
-    let other_body = json::parse(&other_body)?;
+    let other_body = serde_json::from_str::<Value>(&other_body)?;
 
-    assert_eq!(other_body, array![{"username": "leroyjenkins"}]);
+    assert_eq!(other_body, json!([{"username": "leroyjenkins"}]));
 
     Ok(())
 }
@@ -46,7 +44,7 @@ async fn write_other_schema() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(body[0]["status"], "ONLINE");
 
@@ -58,7 +56,7 @@ async fn write_other_schema() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let other_body = other_resp.text().await?;
-    let other_body = json::parse(&other_body)?;
+    let other_body = serde_json::from_str::<Value>(&other_body)?;
 
     assert_eq!(other_body[0]["status"], "OFFLINE");
 
@@ -92,7 +90,7 @@ async fn other_schema_rpc() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(body, "ONLINE");
 
@@ -107,7 +105,7 @@ async fn nonexisting_rpc_in_schema() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(
         body["message"],
@@ -131,7 +129,7 @@ async fn nonexisting_schema_for_rpc() -> Result<(), Box<dyn Error>> {
 /// changed across PostgREST versions; the status and the code did not.
 async fn assert_unknown_schema(resp: reqwest::Response) -> Result<(), Box<dyn Error>> {
     assert_eq!(resp.status().as_u16(), 406);
-    let body = json::parse(&resp.text().await?)?;
+    let body = serde_json::from_str::<Value>(&resp.text().await?)?;
     assert_eq!(body["code"], "PGRST106");
     Ok(())
 }

@@ -6,11 +6,6 @@ all-features = true
 [advisories]
 # Unmaintained crates fail the check too (the default).
 yanked = "deny"
-ignore = [
-    # `json` is unmaintained. It is only a dev-dependency, and #83 replaces it
-    # with serde_json. Remove this entry then.
-    { id = "RUSTSEC-2022-0081", reason = "dev-dependency, removed in #83" },
-]
 
 [licenses]
 # Permissive licenses in the dependency tree today. Review a new one before

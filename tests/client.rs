@@ -1,5 +1,6 @@
 use postgrest::Postgrest;
 
+use serde_json::{json, Value};
 use std::error::Error;
 
 const REST_URL: &str = "http://localhost:3000";
@@ -14,7 +15,7 @@ async fn basic_data() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(body[0]["username"], "kiwicopple");
 
@@ -31,7 +32,7 @@ async fn special_characters_eq() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(body[0]["username"], "ihave.special,c:haracter(s)");
 
@@ -49,9 +50,9 @@ async fn special_characters_neq() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
-    assert!(body.is_empty());
+    assert_eq!(body, json!([]));
 
     Ok(())
 }
@@ -66,7 +67,7 @@ async fn relational_join() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(body[0]["messages"][0]["message"], "Hello World 👋");
     assert_eq!(body[0]["slug"], "public");
@@ -101,7 +102,7 @@ async fn upsert() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(body[0]["username"], "dragarcia");
     assert_eq!(body[1]["username"], "supabot2");
@@ -119,7 +120,7 @@ async fn upsert_existing() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(body[0]["username"], "dragarcia");
     assert_eq!(body[0]["status"], "ONLINE");
@@ -136,7 +137,7 @@ async fn upsert_nonexisting() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(body[0]["username"], "supabot3");
     assert_eq!(body[0]["status"], "ONLINE");
@@ -155,7 +156,7 @@ async fn update() -> Result<(), Box<dyn Error>> {
         .await?;
     let status = resp.status();
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(status.as_u16(), 200);
     assert_eq!(body[0]["status"], "ONLINE");
@@ -187,7 +188,7 @@ async fn rpc() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     let body = resp.text().await?;
-    let body = json::parse(&body)?;
+    let body = serde_json::from_str::<Value>(&body)?;
 
     assert!(body.is_null());
 
@@ -224,7 +225,7 @@ async fn explain_plan() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     assert!(resp.status().is_success(), "status {}", resp.status());
-    let body = json::parse(&resp.text().await?)?;
+    let body = serde_json::from_str::<Value>(&resp.text().await?)?;
     assert!(body[0]["Plan"].is_object());
 
     Ok(())
@@ -242,7 +243,7 @@ async fn chained_order_with_options() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     assert!(resp.status().is_success(), "status {}", resp.status());
-    let body = json::parse(&resp.text().await?)?;
+    let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body[0]["id"], 2);
     assert_eq!(body[1]["id"], 1);
@@ -261,7 +262,7 @@ async fn insert_with_count_keeps_representation() -> Result<(), Box<dyn Error>> 
         .await?;
     assert_eq!(resp.status().as_u16(), 201);
     assert_eq!(resp.headers()["content-range"], "*/1");
-    let body = json::parse(&resp.text().await?)?;
+    let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body[0]["message"], "counted");
 
@@ -280,9 +281,9 @@ async fn select_with_count_returns_all_rows() -> Result<(), Box<dyn Error>> {
         .await?;
     assert_eq!(resp.status().as_u16(), 200);
     assert_eq!(resp.headers()["content-range"], "0-1/2");
-    let body = json::parse(&resp.text().await?)?;
+    let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
-    assert_eq!(body.len(), 2);
+    assert_eq!(body.as_array().map(Vec::len), Some(2));
 
     Ok(())
 }
@@ -300,9 +301,9 @@ async fn select_with_limit_and_count() -> Result<(), Box<dyn Error>> {
         .await?;
     assert!(resp.status().is_success(), "status {}", resp.status());
     assert_eq!(resp.headers()["content-range"], "0-0/2");
-    let body = json::parse(&resp.text().await?)?;
+    let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
-    assert_eq!(body.len(), 1);
+    assert_eq!(body.as_array().map(Vec::len), Some(1));
 
     Ok(())
 }
@@ -343,9 +344,9 @@ async fn limit_zero_returns_no_rows() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     assert_eq!(resp.status().as_u16(), 200);
-    let body = json::parse(&resp.text().await?)?;
+    let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
-    assert!(body.is_empty());
+    assert_eq!(body, json!([]));
 
     Ok(())
 }
@@ -361,9 +362,9 @@ async fn range_returns_rows_in_range() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     assert_eq!(resp.status().as_u16(), 200);
-    let body = json::parse(&resp.text().await?)?;
+    let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
-    assert_eq!(body.len(), 1);
+    assert_eq!(body.as_array().map(Vec::len), Some(1));
     assert_eq!(body[0]["slug"], "random");
 
     Ok(())
@@ -402,8 +403,13 @@ async fn in_filter_with_reserved_characters() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     assert_eq!(resp.status().as_u16(), 200);
-    let body = json::parse(&resp.text().await?)?;
-    let mut usernames: Vec<String> = body.members().map(|u| u["username"].to_string()).collect();
+    let body = serde_json::from_str::<Value>(&resp.text().await?)?;
+    let mut usernames: Vec<String> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["username"].as_str().unwrap().to_owned())
+        .collect();
     usernames.sort();
 
     let mut expected = vec!["ihave.special,c:haracter(s)", "supabot", QUOTED_USER];
@@ -423,7 +429,7 @@ async fn base_url_with_trailing_slash() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     assert_eq!(resp.status().as_u16(), 200);
-    let body = json::parse(&resp.text().await?)?;
+    let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body[0]["username"], "supabot");
 
