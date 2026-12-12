@@ -1,6 +1,6 @@
 //! The errors that [`Builder::execute`](crate::Builder::execute) returns.
 
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 use reqwest::StatusCode;
 use serde_json::Value;
@@ -14,8 +14,9 @@ pub enum PostgrestError {
     Request(reqwest::Error),
     /// PostgREST returned a non-success status code.
     Api(Box<ApiError>),
-    /// The request body could not be serialized to JSON.
-    Serialize(serde_json::Error),
+    /// A typed request body could not be serialized to JSON. The error is
+    /// shared, because a cloned [`Builder`](crate::Builder) holds it too.
+    Serialize(Arc<serde_json::Error>),
     /// The response body could not be deserialized into the target type.
     Deserialize(serde_json::Error),
 }
@@ -120,7 +121,8 @@ impl std::error::Error for PostgrestError {
         match self {
             PostgrestError::Request(e) => Some(e),
             PostgrestError::Api(e) => Some(e.as_ref()),
-            PostgrestError::Serialize(e) | PostgrestError::Deserialize(e) => Some(e),
+            PostgrestError::Serialize(e) => Some(e.as_ref()),
+            PostgrestError::Deserialize(e) => Some(e),
         }
     }
 }

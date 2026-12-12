@@ -74,11 +74,9 @@ pub struct Builder {
     pub(crate) queries: Vec<(String, String)>,
     headers: Headers,
     prefer: Prefer,
-    body: Option<String>,
-    /// The error from serializing a typed body. `execute`, `send` and
-    /// `build` return it. An `Arc` keeps the builder `Clone`.
-    body_error: Option<Arc<serde_json::Error>>,
-    is_rpc: bool,
+    /// The JSON body, or the error from serializing a typed body, which
+    /// `build` returns.
+    body: Option<Result<String, Arc<serde_json::Error>>>,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
@@ -209,8 +207,6 @@ impl Builder {
             headers,
             prefer: Prefer::default(),
             body: None,
-            body_error: None,
-            is_rpc: false,
             client,
         };
         builder
@@ -683,9 +679,6 @@ impl Builder {
     /// Performs an INSERT of a serializable `body` into the table: one row,
     /// or a slice or `Vec` of rows.
     ///
-    /// If `body` cannot be serialized to JSON, [`Builder::execute`] returns
-    /// [`PostgrestError::Serialize`].
-    ///
     /// # Example
     ///
     /// ```
@@ -814,9 +807,6 @@ impl Builder {
 
     /// Performs an UPDATE using a serializable `body` on the table.
     ///
-    /// If `body` cannot be serialized to JSON, [`Builder::execute`] returns
-    /// [`PostgrestError::Serialize`].
-    ///
     /// # Example
     ///
     /// ```
@@ -882,48 +872,24 @@ impl Builder {
     }
 
     /// Sets the body to `body` serialized as JSON, or keeps the error for
-    /// `execute`, `send` and `build`.
-    fn json_body<T>(mut self, body: &T) -> Self
+    /// `build`.
+    pub(crate) fn json_body<T>(mut self, body: &T) -> Self
     where
         T: Serialize + ?Sized,
     {
-        match serde_json::to_string(body) {
-            Ok(body) => self.raw_body(body),
-            Err(error) => {
-                self.body = None;
-                self.body_error = Some(Arc::new(error));
-                self
-            }
-        }
-    }
-
-    fn raw_body(mut self, body: impl Into<String>) -> Self {
-        self.body = Some(body.into());
-        self.body_error = None;
+        self.body = Some(serde_json::to_string(body).map_err(Arc::new));
         self
     }
 
-    /// Performs a stored procedure call with `params`, a JSON string. This
-    /// should only be used through [`Postgrest::rpc`](crate::Postgrest::rpc)
-    /// and [`Postgrest::rpc_raw`](crate::Postgrest::rpc_raw).
-    pub fn rpc<T>(self, params: T) -> Self
-    where
-        T: Into<String>,
-    {
-        self.rpc_call().raw_body(params)
+    pub(crate) fn raw_body(mut self, body: impl Into<String>) -> Self {
+        self.body = Some(Ok(body.into()));
+        self
     }
 
-    /// Like [`Builder::rpc`], with serializable `params`.
-    pub(crate) fn rpc_json<T>(self, params: &T) -> Self
-    where
-        T: Serialize + ?Sized,
-    {
-        self.rpc_call().json_body(params)
-    }
-
-    fn rpc_call(mut self) -> Self {
+    /// Starts a stored procedure call, a POST with the parameters as the
+    /// body.
+    pub(crate) fn rpc(mut self) -> Self {
         self.method = Method::POST;
-        self.is_rpc = true;
         self
     }
 
@@ -931,14 +897,13 @@ impl Builder {
     ///
     /// This is an escape hatch to the underlying `reqwest` request, for
     /// example to set a per-request timeout. Returns
-    /// [`PostgrestError::Serialize`] if a typed body could not be serialized.
+    /// [`PostgrestError::Serialize`] if a typed body cannot be serialized.
     pub fn build(mut self) -> Result<RequestBuilder, PostgrestError> {
-        if let Some(error) = self.body_error {
-            return Err(PostgrestError::Serialize(
-                Arc::try_unwrap(error)
-                    .unwrap_or_else(<serde_json::Error as serde::ser::Error>::custom),
-            ));
-        }
+        let body = self
+            .body
+            .transpose()
+            .map_err(PostgrestError::Serialize)?
+            .unwrap_or_default();
         if let Some(schema) = self.schema {
             let key = match self.method {
                 Method::GET | Method::HEAD => "Accept-Profile",
@@ -961,7 +926,7 @@ impl Builder {
             .client
             .request(self.method, self.url)
             .query(&self.queries)
-            .body(self.body.unwrap_or_default());
+            .body(body);
         Ok(self.headers.apply(request))
     }
 
@@ -970,9 +935,12 @@ impl Builder {
     ///
     /// Use `Vec<T>` for most requests, `T` with [`Builder::single`], and
     /// [`serde::de::IgnoredAny`] to ignore the body. An empty body
-    /// deserializes as JSON `null`, so `()` and `Option<T>` accept it.
+    /// deserializes as JSON `null`.
     ///
-    /// A non-success status code (4xx or 5xx) is an error:
+    /// A typed body (from [`Builder::insert`], [`Builder::update`],
+    /// [`Builder::upsert`] or [`Postgrest::rpc`](crate::Postgrest::rpc)) that
+    /// cannot be serialized is [`PostgrestError::Serialize`], and nothing is
+    /// sent. A non-success status code (4xx or 5xx) is an error:
     /// [`PostgrestError::Api`] with PostgREST's `code`, `message`, `details`
     /// and `hint` (see [`PostgrestError::api`]). For a body that is not JSON,
     /// such as [`Builder::csv`], use [`Builder::execute_raw`].
@@ -1410,19 +1378,12 @@ mod tests {
     }
 
     #[test]
-    fn not_rpc_should_not_have_flag() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).select("ignored");
-        assert!(!builder.is_rpc);
-    }
-
-    #[test]
-    fn rpc_should_have_body_and_flag() {
-        let client = Client::new();
-        let builder =
-            Builder::new(RPC_URL, None, HeaderMap::new(), client).rpc("{\"a\": 1, \"b\": 2}");
-        assert_eq!(builder.body.unwrap(), "{\"a\": 1, \"b\": 2}");
-        assert!(builder.is_rpc);
+    fn rpc_posts_the_params() {
+        let builder = Builder::new(RPC_URL, None, HeaderMap::new(), Client::new())
+            .rpc()
+            .raw_body("{\"a\": 1, \"b\": 2}");
+        assert_eq!(builder.method, Method::POST);
+        assert_eq!(builder.body.unwrap().unwrap(), "{\"a\": 1, \"b\": 2}");
     }
 
     #[test]

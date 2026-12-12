@@ -229,9 +229,6 @@ impl Postgrest {
 
     /// Performs a stored procedure call with serializable `params`.
     ///
-    /// If `params` cannot be serialized to JSON, [`Builder::execute`]
-    /// returns [`PostgrestError::Serialize`].
-    ///
     /// # Example
     ///
     /// ```
@@ -252,7 +249,7 @@ impl Postgrest {
         T: AsRef<str>,
         U: Serialize + ?Sized,
     {
-        self.rpc_builder(function.as_ref()).rpc_json(params)
+        self.rpc_builder(function.as_ref()).json_body(params)
     }
 
     /// Performs a stored procedure call with `params`, a JSON string.
@@ -270,11 +267,11 @@ impl Postgrest {
         T: AsRef<str>,
         U: Into<String>,
     {
-        self.rpc_builder(function.as_ref()).rpc(params)
+        self.rpc_builder(function.as_ref()).raw_body(params)
     }
 
     fn rpc_builder(&self, function: &str) -> Builder {
-        self.builder(join_url(&self.url, &["rpc", function]))
+        self.builder(join_url(&self.url, &["rpc", function])).rpc()
     }
 
     fn builder(&self, url: String) -> Builder {

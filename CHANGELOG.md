@@ -45,10 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | `execute_json::<T>()` | `execute::<T>()` |
 
   A body that cannot be serialized is `PostgrestError::Serialize` from
-  `execute()`, so the chain no longer needs `?`. `execute()` reads an empty
-  body as JSON `null`, so `execute::<()>()` works for a write without a
-  returned body. `Builder::build()` returns a `Result`, and
-  `From<serde_json::Error> for PostgrestError` is removed.
+  `execute()`, so the chain no longer needs `?`. `Builder::build()` returns a
+  `Result`. `Builder::rpc()` and `From<serde_json::Error> for PostgrestError`
+  are removed.
 
 ### Added
 
