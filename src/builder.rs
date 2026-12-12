@@ -141,65 +141,58 @@ pub enum PlanFormat {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ExplainOptions {
-    /// Output format of the plan. Defaults to JSON.
-    pub format: PlanFormat,
-    /// Run the query and show actual run times (`EXPLAIN ANALYZE`).
-    ///
-    /// Note: with `analyze`, PostgreSQL runs the query, including writes.
-    pub analyze: bool,
-    /// Show additional information (`VERBOSE`).
-    pub verbose: bool,
-    /// Show modified configuration parameters (`SETTINGS`).
-    pub settings: bool,
-    /// Show buffer usage (`BUFFERS`).
-    pub buffers: bool,
-    /// Show WAL record generation (`WAL`).
-    pub wal: bool,
-    /// The media type to get the plan for, for example `"text/csv"`.
-    /// PostgREST defaults to `application/json`.
-    /// Characters that are not allowed in a quoted header parameter are
-    /// removed.
-    pub for_media_type: Option<String>,
+    format: PlanFormat,
+    analyze: bool,
+    verbose: bool,
+    settings: bool,
+    buffers: bool,
+    wal: bool,
+    for_media_type: Option<String>,
 }
 
 impl ExplainOptions {
-    /// Sets [`ExplainOptions::format`].
+    /// Output format of the plan. Defaults to JSON.
     pub fn format(mut self, format: PlanFormat) -> Self {
         self.format = format;
         self
     }
 
-    /// Sets [`ExplainOptions::analyze`].
+    /// Run the query and show actual run times (`EXPLAIN ANALYZE`).
+    ///
+    /// Note: with `analyze`, PostgreSQL runs the query, including writes.
     pub fn analyze(mut self, analyze: bool) -> Self {
         self.analyze = analyze;
         self
     }
 
-    /// Sets [`ExplainOptions::verbose`].
+    /// Show additional information (`VERBOSE`).
     pub fn verbose(mut self, verbose: bool) -> Self {
         self.verbose = verbose;
         self
     }
 
-    /// Sets [`ExplainOptions::settings`].
+    /// Show modified configuration parameters (`SETTINGS`).
     pub fn settings(mut self, settings: bool) -> Self {
         self.settings = settings;
         self
     }
 
-    /// Sets [`ExplainOptions::buffers`].
+    /// Show buffer usage (`BUFFERS`).
     pub fn buffers(mut self, buffers: bool) -> Self {
         self.buffers = buffers;
         self
     }
 
-    /// Sets [`ExplainOptions::wal`].
+    /// Show WAL record generation (`WAL`).
     pub fn wal(mut self, wal: bool) -> Self {
         self.wal = wal;
         self
     }
 
-    /// Sets [`ExplainOptions::for_media_type`].
+    /// The media type to get the plan for, for example `"text/csv"`.
+    /// PostgREST defaults to `application/json`.
+    /// Characters that are not allowed in a quoted header parameter are
+    /// removed.
     pub fn for_media_type(mut self, media_type: impl Into<String>) -> Self {
         self.for_media_type = Some(media_type.into());
         self
@@ -237,17 +230,7 @@ impl ExplainOptions {
 }
 
 impl Builder {
-    /// Creates a new `Builder` with the specified `schema`.
-    #[cfg(test)]
-    pub(crate) fn new<T>(url: T, schema: Option<String>, headers: HeaderMap, client: Client) -> Self
-    where
-        T: Into<String>,
-    {
-        let url = url.into().trim_end_matches('/').to_string();
-        Self::with_headers(url, schema, headers.into(), client)
-    }
-
-    /// Like [`Builder::new`], for a `url` that is already joined, such as the
+    /// Creates a `Builder` for a `url` that is already joined, such as the
     /// ones `Postgrest::from` and `Postgrest::rpc` build.
     pub(crate) fn with_headers(
         url: String,
@@ -965,10 +948,8 @@ impl Builder {
 
     /// Builds the PostgREST request.
     ///
-    /// This is an escape hatch to the underlying `reqwest` request, for
-    /// example to set a per-request timeout. Its type is from the reqwest
-    /// version that [`postgrest::reqwest`](crate::reqwest) re-exports, which
-    /// can change in a minor release of this crate. Returns
+    /// An escape hatch to the underlying `reqwest` request, for example to
+    /// set a per-request timeout: see [`postgrest::reqwest`](crate::reqwest). Returns
     /// [`PostgrestError::Serialize`] if a typed body cannot be serialized.
     pub fn build(mut self) -> Result<RequestBuilder, PostgrestError> {
         let body = self
@@ -1073,7 +1054,7 @@ impl Builder {
     pub async fn execute_raw(self) -> Result<Response, PostgrestError> {
         let resp = self.send().await?;
         let status = resp.status();
-        if (200..300).contains(&status) {
+        if resp.is_success() {
             return Ok(resp);
         }
         // Keep the status even if the error body cannot be read.
@@ -1095,13 +1076,11 @@ impl Builder {
 mod tests {
     use super::*;
 
-    const TABLE_URL: &str = "http://localhost:3000/table";
-    const RPC_URL: &str = "http://localhost:3000/rpc";
+    const BASE_URL: &str = "http://localhost:3000";
 
     #[test]
     fn only_accept_json() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client);
+        let builder = table_builder();
         assert_eq!(
             builder.headers.map.get("Accept").unwrap(),
             HeaderValue::from_static("application/json")
@@ -1110,8 +1089,7 @@ mod tests {
 
     #[test]
     fn auth_with_token() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).auth("$Up3rS3crET");
+        let builder = table_builder().auth("$Up3rS3crET");
         assert_eq!(
             builder.headers.map.get("Authorization").unwrap(),
             HeaderValue::from_static("Bearer $Up3rS3crET")
@@ -1155,18 +1133,15 @@ mod tests {
         headers.insert_user("a", "bad\n");
         headers.insert_user("b", "bad\n");
         headers.insert_user("A", "good");
-        let request = headers.apply(Client::new().get(TABLE_URL)).build();
+        let request = headers.apply(Client::new().get(BASE_URL)).build();
         assert!(request.unwrap_err().is_builder());
     }
 
     #[test]
     fn invalid_schema_is_a_build_error() {
-        let builder = Builder::new(
-            TABLE_URL,
-            Some("bad\nschema".into()),
-            HeaderMap::new(),
-            Client::new(),
-        );
+        let builder = crate::Postgrest::new(BASE_URL)
+            .schema("bad\nschema")
+            .from("table");
         assert!(builder.build().unwrap().build().unwrap_err().is_builder());
     }
 
@@ -1200,8 +1175,7 @@ mod tests {
 
     #[test]
     fn select_assert_query() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).select("some_table");
+        let builder = table_builder().select("some_table");
         assert_eq!(builder.method, Method::GET);
         assert!(
             builder
@@ -1212,8 +1186,7 @@ mod tests {
 
     #[test]
     fn order_assert_query() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).order("id");
+        let builder = table_builder().order("id");
         assert!(
             builder
                 .queries
@@ -1223,13 +1196,7 @@ mod tests {
 
     #[test]
     fn order_with_options_assert_query() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).order_with_options(
-            "name",
-            Some("cities"),
-            true,
-            false,
-        );
+        let builder = table_builder().order_with_options("name", Some("cities"), true, false);
         assert!(
             builder
                 .queries
@@ -1248,7 +1215,7 @@ mod tests {
 
     #[test]
     fn chained_order_with_options_merges_into_one_param() {
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+        let builder = table_builder()
             .order_with_options("name", None::<String>, true, false)
             .order_with_options("age", None::<String>, false, true);
         assert_eq!(
@@ -1259,7 +1226,7 @@ mod tests {
 
     #[test]
     fn chained_foreign_order_with_options_merges_into_one_param() {
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+        let builder = table_builder()
             .order_with_options("name", Some("cities"), true, false)
             .order_with_options("id", Some("cities"), false, false)
             .order_with_options("code", None::<String>, true, true);
@@ -1272,15 +1239,13 @@ mod tests {
 
     #[test]
     fn chained_order_merges_into_one_param() {
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
-            .order("name.asc")
-            .order("id.desc");
+        let builder = table_builder().order("name.asc").order("id.desc");
         assert_eq!(query_values(&builder, "order"), ["name.asc,id.desc"]);
     }
 
     #[test]
     fn order_after_order_with_options_merges_into_one_param() {
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+        let builder = table_builder()
             .order_with_options("name", None::<String>, true, false)
             .order("id.desc");
         assert_eq!(
@@ -1340,8 +1305,7 @@ mod tests {
 
     #[test]
     fn single_assert_accept_header() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).single();
+        let builder = table_builder().single();
         assert_eq!(
             builder.headers.map.get("Accept").unwrap(),
             HeaderValue::from_static("application/vnd.pgrst.object+json")
@@ -1358,7 +1322,7 @@ mod tests {
     }
 
     fn table_builder() -> Builder {
-        Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+        crate::Postgrest::new(BASE_URL).from("table")
     }
 
     #[test]
@@ -1450,17 +1414,14 @@ mod tests {
 
     #[test]
     fn rpc_posts_the_params() {
-        let builder = Builder::new(RPC_URL, None, HeaderMap::new(), Client::new())
-            .rpc()
-            .raw_body("{\"a\": 1, \"b\": 2}");
+        let builder = crate::Postgrest::new(BASE_URL).rpc_raw("add", "{\"a\": 1, \"b\": 2}");
         assert_eq!(builder.method, Method::POST);
         assert_eq!(builder.body.unwrap().unwrap(), "{\"a\": 1, \"b\": 2}");
     }
 
     #[test]
     fn chain_filters() -> Result<(), Box<dyn std::error::Error>> {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client)
+        let builder = table_builder()
             .eq("username", "supabot")
             .neq("message", "hello world")
             .gte("channel_id", "1")
@@ -1477,13 +1438,13 @@ mod tests {
 
     #[test]
     fn csv_assert_accept_header() {
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new()).csv();
+        let builder = table_builder().csv();
         assert_eq!(builder.headers.map.get("Accept").unwrap(), "text/csv");
     }
 
     #[test]
     fn geojson_assert_accept_header() {
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new()).geojson();
+        let builder = table_builder().geojson();
         assert_eq!(
             builder.headers.map.get("Accept").unwrap(),
             "application/geo+json"
@@ -1492,7 +1453,7 @@ mod tests {
 
     #[test]
     fn explain_assert_accept_header() {
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new()).explain();
+        let builder = table_builder().explain();
         assert_eq!(
             builder.headers.map.get("Accept").unwrap(),
             "application/vnd.pgrst.plan+json"
@@ -1501,16 +1462,15 @@ mod tests {
 
     #[test]
     fn explain_with_all_options_assert_accept_header() {
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
-            .explain_with_options(ExplainOptions {
-                format: PlanFormat::Text,
-                analyze: true,
-                verbose: true,
-                settings: true,
-                buffers: true,
-                wal: true,
-                for_media_type: Some("text/csv".into()),
-            });
+        let builder = table_builder().explain_with_options(ExplainOptions {
+            format: PlanFormat::Text,
+            analyze: true,
+            verbose: true,
+            settings: true,
+            buffers: true,
+            wal: true,
+            for_media_type: Some("text/csv".into()),
+        });
         assert_eq!(
             builder.headers.map.get("Accept").unwrap(),
             "application/vnd.pgrst.plan+text; for=\"text/csv\"; options=analyze|verbose|settings|buffers|wal"
@@ -1519,11 +1479,10 @@ mod tests {
 
     #[test]
     fn explain_strips_invalid_for_characters() {
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
-            .explain_with_options(ExplainOptions {
-                for_media_type: Some("text/\"csv\"\n".into()),
-                ..Default::default()
-            });
+        let builder = table_builder().explain_with_options(ExplainOptions {
+            for_media_type: Some("text/\"csv\"\n".into()),
+            ..Default::default()
+        });
         assert_eq!(
             builder.headers.map.get("Accept").unwrap(),
             "application/vnd.pgrst.plan+json; for=\"text/csv\""
@@ -1532,9 +1491,7 @@ mod tests {
 
     #[test]
     fn unicode_filter_value_and_column() {
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
-            .select("名前,住所")
-            .eq("名前", "日本語");
+        let builder = table_builder().select("名前,住所").eq("名前", "日本語");
         assert!(
             builder
                 .queries

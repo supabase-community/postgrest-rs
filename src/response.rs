@@ -22,6 +22,11 @@ impl Response {
         self.inner.status().as_u16()
     }
 
+    /// Whether the status code is a success (2xx).
+    pub fn is_success(&self) -> bool {
+        self.inner.status().is_success()
+    }
+
     /// The value of the `name` header, if the response has it and it is
     /// visible ASCII. `name` is case-insensitive.
     pub fn header(&self, name: &str) -> Option<&str> {
@@ -33,7 +38,8 @@ impl Response {
         self.inner.text().await.map_err(PostgrestError::request)
     }
 
-    /// Reads the body as bytes.
+    /// Reads the body as bytes. This can copy the body; for the shared
+    /// buffer, use [`Response::into_reqwest`] and its `bytes()`.
     pub async fn bytes(self) -> Result<Vec<u8>, PostgrestError> {
         self.inner
             .bytes()
@@ -53,11 +59,8 @@ impl Response {
         serde_json::from_slice(json).map_err(PostgrestError::Deserialize)
     }
 
-    /// The underlying `reqwest` response.
-    ///
-    /// This is an escape hatch: its type is from the reqwest version that
-    /// [`postgrest::reqwest`](crate::reqwest) re-exports, which can change
-    /// in a minor release of this crate.
+    /// The underlying `reqwest` response. An escape hatch: see
+    /// [`postgrest::reqwest`](crate::reqwest).
     pub fn into_reqwest(self) -> reqwest::Response {
         self.inner
     }

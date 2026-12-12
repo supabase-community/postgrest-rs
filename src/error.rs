@@ -155,11 +155,8 @@ impl RequestError {
         self.0.is_builder()
     }
 
-    /// The underlying `reqwest` error.
-    ///
-    /// This is an escape hatch: its type is from the reqwest version that
-    /// [`postgrest::reqwest`](crate::reqwest) re-exports, which can change
-    /// in a minor release of this crate.
+    /// The underlying `reqwest` error. An escape hatch: see
+    /// [`postgrest::reqwest`](crate::reqwest).
     pub fn as_reqwest(&self) -> &reqwest::Error {
         &self.0
     }

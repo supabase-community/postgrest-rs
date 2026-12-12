@@ -207,7 +207,7 @@ async fn csv_response() -> Result<(), Box<dyn Error>> {
         .csv()
         .execute_raw()
         .await?;
-    assert!((200..300).contains(&resp.status()));
+    assert!(resp.is_success());
     assert!(resp.header("content-type").unwrap().starts_with("text/csv"));
     let body = resp.text().await?;
     assert_eq!(body.trim(), "username\nkiwicopple");
@@ -224,11 +224,7 @@ async fn explain_plan() -> Result<(), Box<dyn Error>> {
         .explain()
         .execute_raw()
         .await?;
-    assert!(
-        (200..300).contains(&resp.status()),
-        "status {}",
-        resp.status()
-    );
+    assert!(resp.is_success(), "status {}", resp.status());
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
     assert!(body[0]["Plan"].is_object());
 
@@ -246,11 +242,7 @@ async fn chained_order_with_options() -> Result<(), Box<dyn Error>> {
         .order_with_options("id", None::<&str>, false, false)
         .execute_raw()
         .await?;
-    assert!(
-        (200..300).contains(&resp.status()),
-        "status {}",
-        resp.status()
-    );
+    assert!(resp.is_success(), "status {}", resp.status());
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body[0]["id"], 2);
@@ -307,11 +299,7 @@ async fn select_with_limit_and_count() -> Result<(), Box<dyn Error>> {
         .exact_count()
         .execute_raw()
         .await?;
-    assert!(
-        (200..300).contains(&resp.status()),
-        "status {}",
-        resp.status()
-    );
+    assert!(resp.is_success(), "status {}", resp.status());
     assert_eq!(resp.header("content-range").unwrap(), "0-0/2");
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
@@ -406,11 +394,7 @@ async fn in_filter_with_reserved_characters() -> Result<(), Box<dyn Error>> {
         .upsert_raw(row.to_string())
         .execute_raw()
         .await?;
-    assert!(
-        (200..300).contains(&upsert.status()),
-        "upsert {}",
-        upsert.status()
-    );
+    assert!(upsert.is_success(), "upsert {}", upsert.status());
 
     let resp = client
         .from("users")

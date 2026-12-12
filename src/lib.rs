@@ -143,11 +143,7 @@ impl Postgrest {
     ///
     /// Use it to set timeouts, proxies, TLS roots or connection pool options,
     /// or to share one connection pool with the rest of your application.
-    ///
-    /// `client` is from the reqwest version that [`postgrest::reqwest`]
-    /// re-exports, which can change in a minor release of this crate.
-    ///
-    /// [`postgrest::reqwest`]: crate::reqwest
+    /// An escape hatch: see [`postgrest::reqwest`](crate::reqwest).
     ///
     /// # Example
     ///
