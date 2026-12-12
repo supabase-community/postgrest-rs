@@ -99,11 +99,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `maybe_single()`: like `single()`, but no row is `None` when you
   `execute::<Option<T>>()`
   ([#92](https://github.com/supabase-community/postgrest-rs/issues/92)).
+- Write options
+  ([#93](https://github.com/supabase-community/postgrest-rs/issues/93)):
+  `ignore_duplicates()` for upserts, `default_to_null(false)` for inserts
+  that leave columns out (PostgREST 11+), and
+  `returning(Returning::Minimal | HeadersOnly)` for writes that need no
+  body. An insert, upsert, update or delete still returns the written rows
+  by default.
 - `referenced_range(table, low, high)` pages the rows of an embedded table
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)).
 
 ### Fixed
 
+- An insert or upsert of an array of rows sends the `columns` param with
+  every key of every row, so a key that only later rows have is no longer
+  dropped ([#93](https://github.com/supabase-community/postgrest-rs/issues/93)).
+  For an upsert, a row that leaves out a column another row has now sets
+  it to `NULL` in the row it updates, as in supabase-js.
 - Chained `order()` calls build one `order`
   parameter instead of duplicates
   ([#73](https://github.com/supabase-community/postgrest-rs/issues/73)).

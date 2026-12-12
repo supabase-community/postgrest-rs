@@ -93,7 +93,7 @@ mod filter;
 mod response;
 
 use builder::Headers;
-pub use builder::{Builder, ExplainOptions, OrderOptions, PlanFormat};
+pub use builder::{Builder, ExplainOptions, OrderOptions, PlanFormat, Returning};
 pub use error::{ApiError, PostgrestError, RequestError};
 /// The `reqwest` version this crate uses, to build the client for
 /// [`Postgrest::with_client`] without a version mismatch.

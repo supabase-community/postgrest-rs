@@ -6,10 +6,16 @@ use crate::Builder;
 fn push_list_value(out: &mut String, value: &str) {
     let needs_quotes = value.is_empty()
         || value.contains(|c: char| matches!(c, ',' | '(' | ')' | '"' | '\\') || c.is_whitespace());
-    if !needs_quotes {
+    if needs_quotes {
+        push_quoted(out, value);
+    } else {
         out.push_str(value);
-        return;
     }
+}
+
+/// Appends `value` to `out` in double quotes, with `"` and `\\` escaped by a
+/// backslash.
+pub(crate) fn push_quoted(out: &mut String, value: &str) {
     out.push('"');
     for c in value.chars() {
         if matches!(c, '"' | '\\') {
