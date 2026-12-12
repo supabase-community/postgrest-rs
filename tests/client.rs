@@ -379,3 +379,30 @@ async fn invalid_auth_token_is_an_execute_error() {
 
     assert!(result.unwrap_err().is_builder());
 }
+
+#[tokio::test]
+async fn in_filter_with_reserved_characters() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let resp = client
+        .from("users")
+        .select("username")
+        .in_(
+            "username",
+            [
+                "ihave.special,c:haracter(s)",
+                "supabot",
+                r#"no "such" \user"#,
+            ],
+        )
+        .order("username")
+        .execute()
+        .await?;
+    assert_eq!(resp.status().as_u16(), 200);
+    let body = json::parse(&resp.text().await?)?;
+
+    assert_eq!(body.len(), 2);
+    assert_eq!(body[0]["username"], "ihave.special,c:haracter(s)");
+    assert_eq!(body[1]["username"], "supabot");
+
+    Ok(())
+}

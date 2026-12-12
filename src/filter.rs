@@ -1,5 +1,25 @@
 use crate::Builder;
 
+/// Formats one value of a PostgREST list, such as `in.(a,b)`. A value with
+/// a reserved character, or an empty value, goes in double quotes, with `"`
+/// and `\` escaped by a backslash.
+fn quote_list_value(value: &str) -> String {
+    let reserved = |c: char| matches!(c, ',' | '(' | ')' | '"' | '\\') || c.is_whitespace();
+    if !value.is_empty() && !value.contains(reserved) {
+        return value.to_owned();
+    }
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    for c in value.chars() {
+        if matches!(c, '"' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(c);
+    }
+    quoted.push('"');
+    quoted
+}
+
 impl Builder {
     /// Finds all rows which doesn't satisfy the filter.
     ///
@@ -368,6 +388,9 @@ impl Builder {
     /// Finds all rows whose value on the stated `column` is found on the
     /// specified `values`.
     ///
+    /// Values that contain `,`, `(`, `)`, `"`, `\` or whitespace, and empty
+    /// values, are sent in double quotes, with `"` and `\` escaped.
+    ///
     /// # Example
     ///
     /// ```
@@ -403,12 +426,12 @@ impl Builder {
         U: IntoIterator<Item = V>,
         V: AsRef<str>,
     {
-        let mut values: String = values
+        let values: Vec<String> = values
             .into_iter()
-            .fold(String::new(), |a, s| a + s.as_ref() + ",");
-        values.pop();
+            .map(|value| quote_list_value(value.as_ref()))
+            .collect();
         self.queries
-            .push((column.as_ref().into(), format!("in.({})", values)));
+            .push((column.as_ref().into(), format!("in.({})", values.join(","))));
         self
     }
 
