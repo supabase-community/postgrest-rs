@@ -66,7 +66,10 @@ async fn execute_json_returns_api_error() {
         .execute_json::<User>()
         .await;
 
-    assert_eq!(api_error(result).status.as_u16(), 406);
+    let error = api_error(result);
+    assert_eq!(error.status.as_u16(), 406);
+    assert_eq!(error.code.as_deref(), Some("PGRST116"));
+    assert!(error.message.is_some());
 }
 
 #[tokio::test]

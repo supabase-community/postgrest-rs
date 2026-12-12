@@ -853,7 +853,8 @@ impl Builder {
         if status.is_success() {
             return Ok(resp);
         }
-        let body = resp.text().await?;
+        // Keep the status even if the error body cannot be read.
+        let body = resp.text().await.unwrap_or_default();
         Err(PostgrestError::Api(Box::new(ApiError::new(status, body))))
     }
 

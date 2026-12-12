@@ -3,18 +3,19 @@
 use std::fmt;
 
 use reqwest::StatusCode;
-use serde::Deserialize;
+use serde_json::Value;
 
 /// An error from [`Builder::execute`](crate::Builder::execute).
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum PostgrestError {
-    /// The request could not be built or sent, or the response body could
-    /// not be read.
+    /// The request could not be built or sent, or the body of a successful
+    /// response could not be read.
     Request(reqwest::Error),
     /// PostgREST returned a non-success status code.
     Api(Box<ApiError>),
     /// The response body could not be deserialized into the target type.
+    /// Only `execute_json` (with the `serde` feature) returns it.
     Deserialize(serde_json::Error),
 }
 
@@ -40,23 +41,22 @@ pub struct ApiError {
     pub body: String,
 }
 
-#[derive(Default, Deserialize)]
-struct ApiErrorBody {
-    code: Option<String>,
-    message: Option<String>,
-    details: Option<String>,
-    hint: Option<String>,
-}
-
 impl ApiError {
     pub(crate) fn new(status: StatusCode, body: String) -> Self {
-        let parsed: ApiErrorBody = serde_json::from_str(&body).unwrap_or_default();
+        // Read each field on its own, so one field of another type (for
+        // example a numeric `code` from a gateway) does not hide the others.
+        let parsed: Value = serde_json::from_str(&body).unwrap_or_default();
+        let field = |name: &str| match parsed.get(name)? {
+            Value::Null => None,
+            Value::String(text) => Some(text.clone()),
+            other => Some(other.to_string()),
+        };
         ApiError {
             status,
-            code: parsed.code,
-            message: parsed.message,
-            details: parsed.details,
-            hint: parsed.hint,
+            code: field("code"),
+            message: field("message"),
+            details: field("details"),
+            hint: field("hint"),
             body,
         }
     }
@@ -150,6 +150,16 @@ mod tests {
             err.to_string(),
             "PostgREST returned 406 Not Acceptable (PGRST116): JSON object requested, multiple (or no) rows returned"
         );
+    }
+
+    #[test]
+    fn api_error_keeps_fields_when_one_has_another_type() {
+        let body = r#"{"code":401,"message":"Invalid API key","details":{"a":1}}"#;
+        let err = ApiError::new(StatusCode::UNAUTHORIZED, body.to_string());
+        assert_eq!(err.code.as_deref(), Some("401"));
+        assert_eq!(err.message.as_deref(), Some("Invalid API key"));
+        assert_eq!(err.details.as_deref(), Some(r#"{"a":1}"#));
+        assert_eq!(err.hint, None);
     }
 
     #[test]

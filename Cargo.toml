@@ -19,10 +19,11 @@ serde = []
 
 [dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["query", "rustls"] }
-serde = { version = "1", features = ["derive"] }
+serde = "1"
 serde_json = "1"
 
 [dev-dependencies]
+serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
 wiremock = "0.6"
 

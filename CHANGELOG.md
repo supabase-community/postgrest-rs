@@ -10,9 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - reqwest is now 0.13 (was 0.11). The reqwest types in the public API (the
-  `RequestBuilder` from `Builder::build`, the `Response` and `Error` from
-  `Builder::execute`, and the `HeaderMap` and `Client` that `Builder::new`
-  takes) are the 0.13 types.
+  `RequestBuilder` from `Builder::build`, the `Response` from
+  `Builder::execute` and `Builder::send`, the `Error` from `Builder::send`
+  and in `PostgrestError::Request`, and the `HeaderMap` and `Client` that
+  `Builder::new` takes) are the 0.13 types.
 - The minimum supported Rust version is 1.85, the minimum of reqwest 0.13.
 - Table and function names are percent-encoded as one path segment
   ([#78](https://github.com/supabase-community/postgrest-rs/issues/78)).
