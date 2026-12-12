@@ -13,14 +13,44 @@ pub struct Builder {
     // Need this to allow access from `filter.rs`
     pub(crate) queries: Vec<(String, String)>,
     headers: HeaderMap,
-    // `Prefer` header parts, joined in `build()` so methods can set them
-    // independently.
-    prefer: Vec<(&'static str, &'static str)>,
+    prefer: Prefer,
     body: Option<String>,
     is_rpc: bool,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
+}
+
+/// Parts of the `Prefer` header. Methods set them independently, and
+/// `build()` joins them into one header.
+#[derive(Clone, Debug, Default)]
+struct Prefer {
+    return_: Option<&'static str>,
+    resolution: Option<&'static str>,
+    count: Option<&'static str>,
+}
+
+impl Prefer {
+    fn header_value(&self) -> Option<HeaderValue> {
+        let parts = [
+            ("return", self.return_),
+            ("resolution", self.resolution),
+            ("count", self.count),
+        ];
+        let mut value = String::new();
+        for (key, part) in parts {
+            if let Some(part) = part {
+                if !value.is_empty() {
+                    value.push(',');
+                }
+                value.push_str(key);
+                value.push('=');
+                value.push_str(part);
+            }
+        }
+        (!value.is_empty())
+            .then(|| HeaderValue::from_str(&value).expect("Prefer parts are ASCII constants"))
+    }
 }
 
 /// Output format of an execution plan. See [`Builder::explain_with_options`].
@@ -104,7 +134,7 @@ impl Builder {
             schema,
             queries: Vec::new(),
             headers,
-            prefer: Vec::new(),
+            prefer: Prefer::default(),
             body: None,
             is_rpc: false,
             client,
@@ -376,21 +406,13 @@ impl Builder {
         self
     }
 
-    /// Sets the `key` part of the `Prefer` header, replacing any earlier value.
-    fn set_prefer(&mut self, key: &'static str, value: &'static str) {
-        match self.prefer.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, existing)) => *existing = value,
-            None => self.prefer.push((key, value)),
-        }
-    }
-
     fn count(mut self, method: &'static str) -> Self {
         self.headers
             .insert("Range-Unit", HeaderValue::from_static("items"));
         // Value is irrelevant, we just want the size
         self.headers
             .insert("Range", HeaderValue::from_static("0-0"));
-        self.set_prefer("count", method);
+        self.prefer.count = Some(method);
         self
     }
 
@@ -583,7 +605,7 @@ impl Builder {
         T: Into<String>,
     {
         self.method = Method::POST;
-        self.set_prefer("return", "representation");
+        self.prefer.return_ = Some("representation");
         self.body = Some(body.into());
         self
     }
@@ -611,8 +633,8 @@ impl Builder {
         T: Into<String>,
     {
         self.method = Method::POST;
-        self.set_prefer("return", "representation");
-        self.set_prefer("resolution", "merge-duplicates");
+        self.prefer.return_ = Some("representation");
+        self.prefer.resolution = Some("merge-duplicates");
         self.body = Some(body.into());
         self
     }
@@ -667,7 +689,7 @@ impl Builder {
         T: Into<String>,
     {
         self.method = Method::PATCH;
-        self.set_prefer("return", "representation");
+        self.prefer.return_ = Some("representation");
         self.body = Some(body.into());
         self
     }
@@ -687,7 +709,7 @@ impl Builder {
     /// ```
     pub fn delete(mut self) -> Self {
         self.method = Method::DELETE;
-        self.set_prefer("return", "representation");
+        self.prefer.return_ = Some("representation");
         self
     }
 
@@ -713,15 +735,8 @@ impl Builder {
             self.headers
                 .insert(key, HeaderValue::from_str(&schema).unwrap());
         }
-        if !self.prefer.is_empty() {
-            let prefer: Vec<String> = self
-                .prefer
-                .iter()
-                .map(|(key, value)| format!("{}={}", key, value))
-                .collect();
-            let value =
-                HeaderValue::from_str(&prefer.join(",")).expect("Prefer parts are ASCII constants");
-            self.headers.insert("Prefer", value);
+        if let Some(prefer) = self.prefer.header_value() {
+            self.headers.insert("Prefer", prefer);
         }
         match self.method {
             Method::GET | Method::HEAD => {}
@@ -895,17 +910,13 @@ mod tests {
         );
     }
 
-    /// The `Prefer` header of the request that `builder` sends, split into
-    /// sorted parts, because PostgREST does not care about their order.
-    fn sent_prefer(builder: Builder) -> Vec<String> {
+    /// The `Prefer` header of the request that `builder` sends.
+    fn sent_prefer(builder: Builder) -> Option<String> {
         let request = builder.build().build().unwrap();
-        let mut parts: Vec<String> = request
+        request
             .headers()
             .get("Prefer")
-            .map(|v| v.to_str().unwrap().split(',').map(String::from).collect())
-            .unwrap_or_default();
-        parts.sort();
-        parts
+            .map(|v| v.to_str().unwrap().to_owned())
     }
 
     fn table_builder() -> Builder {
@@ -915,46 +926,41 @@ mod tests {
     #[test]
     fn upsert_assert_prefer_header() {
         assert_eq!(
-            sent_prefer(table_builder().upsert("ignored")),
-            ["resolution=merge-duplicates", "return=representation"]
+            sent_prefer(table_builder().upsert("ignored")).unwrap(),
+            "return=representation,resolution=merge-duplicates"
         );
     }
 
     #[test]
     fn select_sends_no_prefer_header() {
-        assert!(sent_prefer(table_builder().select("*")).is_empty());
+        assert_eq!(sent_prefer(table_builder().select("*")), None);
     }
 
     #[test]
     fn count_keeps_write_prefer_parts_in_any_order() {
         type Step = fn(Builder) -> Builder;
-        let writes: [(&str, Step, &[&str]); 4] = [
-            ("insert", |b| b.insert("{}"), &["return=representation"]),
+        let writes: [(Step, &str); 4] = [
+            (|b| b.insert("{}"), "return=representation"),
             (
-                "upsert",
                 |b| b.upsert("{}"),
-                &["resolution=merge-duplicates", "return=representation"],
+                "return=representation,resolution=merge-duplicates",
             ),
-            ("update", |b| b.update("{}"), &["return=representation"]),
-            ("delete", |b| b.delete(), &["return=representation"]),
+            (|b| b.update("{}"), "return=representation"),
+            (Builder::delete, "return=representation"),
         ];
-        let counts: [(&str, Step); 3] = [
-            ("count=exact", |b| b.exact_count()),
-            ("count=planned", |b| b.planned_count()),
-            ("count=estimated", |b| b.estimated_count()),
+        let counts: [(Step, &str); 3] = [
+            (Builder::exact_count, "count=exact"),
+            (Builder::planned_count, "count=planned"),
+            (Builder::estimated_count, "count=estimated"),
         ];
 
-        for (write_name, write, write_parts) in writes {
-            for (count_part, count) in counts {
-                let mut expected: Vec<&str> = write_parts.to_vec();
-                expected.push(count_part);
-                expected.sort();
-
+        for (write, write_parts) in writes {
+            for (count, count_part) in counts {
+                let expected = format!("{write_parts},{count_part}");
                 let write_then_count = sent_prefer(count(write(table_builder())));
-                assert_eq!(write_then_count, expected, "{write_name} then {count_part}");
-
                 let count_then_write = sent_prefer(write(count(table_builder())));
-                assert_eq!(count_then_write, expected, "{count_part} then {write_name}");
+                assert_eq!(write_then_count.as_deref(), Some(&*expected));
+                assert_eq!(count_then_write.as_deref(), Some(&*expected));
             }
         }
     }
@@ -962,8 +968,8 @@ mod tests {
     #[test]
     fn later_count_replaces_earlier_count() {
         assert_eq!(
-            sent_prefer(table_builder().exact_count().planned_count()),
-            ["count=planned"]
+            sent_prefer(table_builder().exact_count().planned_count()).unwrap(),
+            "count=planned"
         );
     }
 
