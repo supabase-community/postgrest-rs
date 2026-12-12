@@ -115,9 +115,6 @@ struct Prefer {
 impl Prefer {
     /// The header value. A read sends only the count part.
     fn header_value(&self, is_read: bool) -> Option<HeaderValue> {
-        fn write(is_read: bool, part: Option<&str>) -> Option<&str> {
-            if is_read { None } else { part }
-        }
         let resolution = self.resolution.map(|r| {
             if self.ignore_duplicates {
                 "ignore-duplicates"
@@ -127,18 +124,18 @@ impl Prefer {
         });
         let max_affected = self.max_affected.map(|n| n.to_string());
         let parts = [
-            ("return", write(is_read, self.return_)),
-            ("resolution", write(is_read, resolution)),
-            ("missing", write(is_read, self.missing)),
+            ("return", self.return_),
+            ("resolution", resolution),
+            ("missing", self.missing),
             ("count", self.count),
-            (
-                "handling",
-                write(is_read, max_affected.as_ref().map(|_| "strict")),
-            ),
-            ("max-affected", write(is_read, max_affected.as_deref())),
+            ("handling", self.max_affected.map(|_| "strict")),
+            ("max-affected", max_affected.as_deref()),
         ];
         let mut value = String::new();
         for (key, part) in parts {
+            if is_read && key != "count" {
+                continue;
+            }
             if let Some(part) = part {
                 if !value.is_empty() {
                     value.push(',');
