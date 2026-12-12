@@ -1,0 +1,65 @@
+name: Release-plz
+
+# Keeps a release PR open with the next version, and publishes to crates.io
+# when that PR is merged (see release-plz.toml).
+#
+# Publishing uses crates.io trusted publishing: on crates.io, add this
+# repository and the workflow file `release-plz.yml` as a trusted publisher.
+# Optional RELEASE_PLZ_TOKEN secret (GitHub App or fine-grained token with
+# contents and pull-requests write): PRs opened with the default GITHUB_TOKEN
+# do not start CI.
+
+on:
+  push:
+    # Only the default branch runs the jobs (see `if:`), before and after the
+    # rename of master to main (#79).
+    branches: [main, master]
+  # To retry a failed publish.
+  workflow_dispatch:
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    if: github.repository_owner == 'supabase-community' && github.ref_name == github.event.repository.default_branch
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+
+  release-pr:
+    name: Release PR
+    runs-on: ubuntu-latest
+    if: github.repository_owner == 'supabase-community' && github.ref_name == github.event.repository.default_branch
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: release-plz-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: release-plz/action@v0.5
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}

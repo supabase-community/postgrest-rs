@@ -1,0 +1,25 @@
+# release-plz: https://release-plz.dev/docs/config
+
+[workspace]
+# Publish only when a release PR is merged, not on every push that has an
+# unpublished version.
+release_always = false
+# CHANGELOG.md has a hand-written entry for 2.0.0: the commits since 1.6.0 do
+# not mark their breaking changes. With this off, release-plz does not touch
+# CHANGELOG.md and the GitHub release has no body. For 2.0.0 (#98), in the
+# release PR: rename `## [Unreleased]` to `## [2.0.0] - <date>` and add a new
+# empty `## [Unreleased]`. After the release, copy the notes into the GitHub
+# release and remove this line.
+changelog_update = false
+
+[changelog]
+# Keep only the commits users care about. The rest (ci, test, refactor, ...)
+# stays out of CHANGELOG.md. Breaking commits are always kept.
+protect_breaking_commits = true
+commit_parsers = [
+    { message = "^feat", group = "Added" },
+    { message = "^fix", group = "Fixed" },
+    { message = "^perf", group = "Performance" },
+    { message = "^docs", group = "Documentation" },
+    { message = "^.*", skip = true },
+]
