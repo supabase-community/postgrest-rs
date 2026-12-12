@@ -368,3 +368,14 @@ async fn range_returns_rows_in_range() -> Result<(), Box<dyn Error>> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn invalid_auth_token_is_an_execute_error() {
+    let result = Postgrest::new(REST_URL)
+        .from("users")
+        .auth("bad\ntoken")
+        .execute()
+        .await;
+
+    assert!(result.unwrap_err().is_builder());
+}

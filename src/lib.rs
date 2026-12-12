@@ -79,8 +79,8 @@ mod filter;
 #[cfg(feature = "serde")]
 mod serde_support;
 
+use builder::Headers;
 pub use builder::{Builder, ExplainOptions, PlanFormat};
-use reqwest::header::{HeaderMap, HeaderValue, IntoHeaderName};
 use reqwest::Client;
 #[cfg(feature = "serde")]
 pub use serde_support::{ApiError, PostgrestError};
@@ -89,7 +89,7 @@ pub use serde_support::{ApiError, PostgrestError};
 pub struct Postgrest {
     url: String,
     schema: Option<String>,
-    headers: HeaderMap,
+    headers: Headers,
     client: Client,
 }
 
@@ -110,7 +110,7 @@ impl Postgrest {
         Postgrest {
             url: url.into(),
             schema: None,
-            headers: HeaderMap::new(),
+            headers: Headers::default(),
             client: Client::new(),
         }
     }
@@ -140,6 +140,10 @@ impl Postgrest {
     /// Add arbitrary headers to the request. For instance when you may want to connect
     /// through an API gateway that needs an API key header.
     ///
+    /// If the name or the value is not a valid header, requests from this
+    /// client return an error from [`Builder::execute`], until a later call
+    /// sets a valid value for the same header.
+    ///
     /// # Example
     ///
     /// ```
@@ -151,13 +155,11 @@ impl Postgrest {
     /// ```
     pub fn insert_header(
         mut self,
-        header_name: impl IntoHeaderName,
+        header_name: impl AsRef<str>,
         header_value: impl AsRef<str>,
     ) -> Self {
-        self.headers.insert(
-            header_name,
-            HeaderValue::from_str(header_value.as_ref()).expect("Invalid header value."),
-        );
+        self.headers
+            .insert_user(header_name.as_ref(), header_value.as_ref());
         self
     }
 
@@ -175,13 +177,7 @@ impl Postgrest {
     where
         T: AsRef<str>,
     {
-        let url = format!("{}/{}", self.url, table.as_ref());
-        Builder::new(
-            url,
-            self.schema.clone(),
-            self.headers.clone(),
-            self.client.clone(),
-        )
+        self.builder(format!("{}/{}", self.url, table.as_ref()))
     }
 
     /// Perform a stored procedure call.
@@ -199,14 +195,17 @@ impl Postgrest {
         T: AsRef<str>,
         U: Into<String>,
     {
-        let url = format!("{}/rpc/{}", self.url, function.as_ref());
-        Builder::new(
+        self.builder(format!("{}/rpc/{}", self.url, function.as_ref()))
+            .rpc(params)
+    }
+
+    fn builder(&self, url: String) -> Builder {
+        Builder::with_headers(
             url,
             self.schema.clone(),
             self.headers.clone(),
             self.client.clone(),
         )
-        .rpc(params)
     }
 }
 
@@ -235,9 +234,37 @@ mod tests {
             Postgrest::new(REST_URL)
                 .insert_header("apikey", "super.secret.key")
                 .headers
+                .map
                 .get("apikey")
                 .unwrap(),
             "super.secret.key"
         );
+    }
+
+    #[test]
+    fn insert_header_accepts_header_name_constant() {
+        let client =
+            Postgrest::new(REST_URL).insert_header(reqwest::header::AUTHORIZATION, "Bearer token");
+        assert_eq!(client.headers.map["authorization"], "Bearer token");
+    }
+
+    #[test]
+    fn invalid_header_value_is_a_build_error() {
+        let result = Postgrest::new(REST_URL)
+            .insert_header("apikey", "bad\nkey")
+            .from("table")
+            .build()
+            .build();
+        assert!(result.unwrap_err().is_builder());
+    }
+
+    #[test]
+    fn invalid_header_name_is_a_build_error() {
+        let result = Postgrest::new(REST_URL)
+            .insert_header("bad name", "value")
+            .rpc("function", "{}")
+            .build()
+            .build();
+        assert!(result.unwrap_err().is_builder());
     }
 }

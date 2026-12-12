@@ -1,8 +1,63 @@
+use std::fmt;
+
 pub use reqwest::Error;
 use reqwest::{
-    header::{HeaderMap, HeaderValue},
-    Client, Method, Response,
+    header::{HeaderMap, HeaderName, HeaderValue},
+    Client, Method, RequestBuilder, Response,
 };
+
+/// Request headers, plus the headers given with an invalid name or value.
+/// An invalid header becomes a request error in [`Headers::apply`] instead
+/// of a panic. As in a `HeaderMap`, the last value for a name wins, so a
+/// later valid value fixes an invalid one.
+#[derive(Clone, Default)]
+pub(crate) struct Headers {
+    pub(crate) map: HeaderMap,
+    invalid: Vec<(String, String)>,
+}
+
+impl From<HeaderMap> for Headers {
+    fn from(map: HeaderMap) -> Self {
+        Headers {
+            map,
+            invalid: Vec::new(),
+        }
+    }
+}
+
+// Shows only the names of invalid headers: their values can be tokens.
+impl fmt::Debug for Headers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let invalid_names: Vec<&str> = self.invalid.iter().map(|(n, _)| n.as_str()).collect();
+        f.debug_struct("Headers")
+            .field("map", &self.map)
+            .field("invalid_names", &invalid_names)
+            .finish()
+    }
+}
+
+impl Headers {
+    /// Inserts a header given as user strings.
+    pub(crate) fn insert_user(&mut self, name: &str, value: &str) {
+        self.invalid.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+        match (HeaderName::try_from(name), HeaderValue::try_from(value)) {
+            (Ok(name), Ok(value)) => {
+                self.map.insert(name, value);
+            }
+            _ => self.invalid.push((name.to_owned(), value.to_owned())),
+        }
+    }
+
+    fn apply(self, request: RequestBuilder) -> RequestBuilder {
+        let request = request.headers(self.map);
+        match self.invalid.into_iter().next() {
+            // reqwest rejects the invalid pair and keeps the error until the
+            // request is built or sent.
+            Some((name, value)) => request.header(name, value),
+            None => request,
+        }
+    }
+}
 
 /// QueryBuilder struct
 #[derive(Clone, Debug)]
@@ -12,7 +67,7 @@ pub struct Builder {
     schema: Option<String>,
     // Need this to allow access from `filter.rs`
     pub(crate) queries: Vec<(String, String)>,
-    headers: HeaderMap,
+    headers: Headers,
     prefer: Prefer,
     body: Option<String>,
     is_rpc: bool,
@@ -126,7 +181,16 @@ impl Builder {
     where
         T: Into<String>,
     {
-        let url = url.into().trim_end_matches('/').to_string();
+        Self::with_headers(url.into(), schema, headers.into(), client)
+    }
+
+    pub(crate) fn with_headers(
+        url: String,
+        schema: Option<String>,
+        headers: Headers,
+        client: Client,
+    ) -> Self {
+        let url = url.trim_end_matches('/').to_string();
 
         let mut builder = Builder {
             method: Method::GET,
@@ -141,11 +205,15 @@ impl Builder {
         };
         builder
             .headers
+            .map
             .insert("Accept", HeaderValue::from_static("application/json"));
         builder
     }
 
     /// Authenticates the request with JWT.
+    ///
+    /// If `token` is not a valid header value, [`Builder::execute`] returns
+    /// an error.
     ///
     /// # Example
     ///
@@ -161,10 +229,8 @@ impl Builder {
     where
         T: AsRef<str>,
     {
-        self.headers.insert(
-            "Authorization",
-            HeaderValue::from_str(&format!("Bearer {}", token.as_ref())).unwrap(),
-        );
+        self.headers
+            .insert_user("Authorization", &format!("Bearer {}", token.as_ref()));
         self
     }
 
@@ -498,7 +564,7 @@ impl Builder {
     ///     .single();
     /// ```
     pub fn single(mut self) -> Self {
-        self.headers.insert(
+        self.headers.map.insert(
             "Accept",
             HeaderValue::from_static("application/vnd.pgrst.object+json"),
         );
@@ -520,6 +586,7 @@ impl Builder {
     /// ```
     pub fn csv(mut self) -> Self {
         self.headers
+            .map
             .insert("Accept", HeaderValue::from_static("text/csv"));
         self
     }
@@ -545,6 +612,7 @@ impl Builder {
     /// ```
     pub fn geojson(mut self) -> Self {
         self.headers
+            .map
             .insert("Accept", HeaderValue::from_static("application/geo+json"));
         self
     }
@@ -598,7 +666,7 @@ impl Builder {
     pub fn explain_with_options(mut self, options: ExplainOptions) -> Self {
         let value = HeaderValue::from_str(&options.to_accept_header())
             .expect("explain Accept header is always valid ASCII");
-        self.headers.insert("Accept", value);
+        self.headers.map.insert("Accept", value);
         self
     }
 
@@ -750,24 +818,25 @@ impl Builder {
                 Method::GET | Method::HEAD => "Accept-Profile",
                 _ => "Content-Profile",
             };
-            self.headers
-                .insert(key, HeaderValue::from_str(&schema).unwrap());
+            self.headers.insert_user(key, &schema);
         }
         if let Some(prefer) = self.prefer.header_value() {
-            self.headers.insert("Prefer", prefer);
+            self.headers.map.insert("Prefer", prefer);
         }
         match self.method {
             Method::GET | Method::HEAD => {}
             _ => {
                 self.headers
+                    .map
                     .insert("Content-Type", HeaderValue::from_static("application/json"));
             }
         };
-        self.client
+        let request = self
+            .client
             .request(self.method, self.url)
-            .headers(self.headers)
             .query(&self.queries)
-            .body(self.body.unwrap_or_default())
+            .body(self.body.unwrap_or_default());
+        self.headers.apply(request)
     }
 
     /// Executes the PostgREST request.
@@ -788,7 +857,7 @@ mod tests {
         let client = Client::new();
         let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client);
         assert_eq!(
-            builder.headers.get("Accept").unwrap(),
+            builder.headers.map.get("Accept").unwrap(),
             HeaderValue::from_static("application/json")
         );
     }
@@ -798,9 +867,56 @@ mod tests {
         let client = Client::new();
         let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).auth("$Up3rS3crET");
         assert_eq!(
-            builder.headers.get("Authorization").unwrap(),
+            builder.headers.map.get("Authorization").unwrap(),
             HeaderValue::from_static("Bearer $Up3rS3crET")
         );
+    }
+
+    #[test]
+    fn invalid_auth_token_is_a_build_error() {
+        let result = table_builder().auth("s3cr3t\ntoken").build().build();
+        let error = result.unwrap_err();
+        assert!(error.is_builder());
+        // The error must not echo the secret token.
+        assert!(!format!("{error} {error:?}").contains("s3cr3t"));
+    }
+
+    #[test]
+    fn debug_does_not_print_invalid_header_value() {
+        let builder = table_builder().auth("s3cr3t\ntoken");
+        assert!(!format!("{builder:?}").contains("s3cr3t"));
+    }
+
+    #[test]
+    fn later_valid_value_replaces_invalid_header() {
+        let request = table_builder()
+            .auth("bad\ntoken")
+            .auth("good")
+            .build()
+            .build()
+            .unwrap();
+        assert_eq!(request.headers()["Authorization"], "Bearer good");
+    }
+
+    #[test]
+    fn fixing_one_invalid_header_keeps_the_other_error() {
+        let mut headers = Headers::default();
+        headers.insert_user("a", "bad\n");
+        headers.insert_user("b", "bad\n");
+        headers.insert_user("A", "good");
+        let request = headers.apply(Client::new().get(TABLE_URL)).build();
+        assert!(request.unwrap_err().is_builder());
+    }
+
+    #[test]
+    fn invalid_schema_is_a_build_error() {
+        let builder = Builder::new(
+            TABLE_URL,
+            Some("bad\nschema".into()),
+            HeaderMap::new(),
+            Client::new(),
+        );
+        assert!(builder.build().build().unwrap_err().is_builder());
     }
 
     #[test]
@@ -942,7 +1058,7 @@ mod tests {
         let client = Client::new();
         let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).single();
         assert_eq!(
-            builder.headers.get("Accept").unwrap(),
+            builder.headers.map.get("Accept").unwrap(),
             HeaderValue::from_static("application/vnd.pgrst.object+json")
         );
     }
@@ -1080,14 +1196,14 @@ mod tests {
     #[test]
     fn csv_assert_accept_header() {
         let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new()).csv();
-        assert_eq!(builder.headers.get("Accept").unwrap(), "text/csv");
+        assert_eq!(builder.headers.map.get("Accept").unwrap(), "text/csv");
     }
 
     #[test]
     fn geojson_assert_accept_header() {
         let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new()).geojson();
         assert_eq!(
-            builder.headers.get("Accept").unwrap(),
+            builder.headers.map.get("Accept").unwrap(),
             "application/geo+json"
         );
     }
@@ -1096,7 +1212,7 @@ mod tests {
     fn explain_assert_accept_header() {
         let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new()).explain();
         assert_eq!(
-            builder.headers.get("Accept").unwrap(),
+            builder.headers.map.get("Accept").unwrap(),
             "application/vnd.pgrst.plan+json"
         );
     }
@@ -1114,7 +1230,7 @@ mod tests {
                 for_media_type: Some("text/csv".into()),
             });
         assert_eq!(
-            builder.headers.get("Accept").unwrap(),
+            builder.headers.map.get("Accept").unwrap(),
             "application/vnd.pgrst.plan+text; for=\"text/csv\"; options=analyze|verbose|settings|buffers|wal"
         );
     }
@@ -1127,7 +1243,7 @@ mod tests {
                 ..Default::default()
             });
         assert_eq!(
-            builder.headers.get("Accept").unwrap(),
+            builder.headers.map.get("Accept").unwrap(),
             "application/vnd.pgrst.plan+json; for=\"text/csv\""
         );
     }
