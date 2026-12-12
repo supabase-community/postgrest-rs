@@ -636,3 +636,23 @@ async fn execute_with_count_returns_the_rows_and_the_total() {
     assert_eq!(row, Some(serde_json::json!({"id": 1})));
     assert_eq!(total, Some(5));
 }
+
+#[tokio::test]
+async fn filter_and_match_build_the_query() {
+    let request = sent(|client| {
+        client
+            .from("users")
+            .filter("status", "isdistinct", "ONLINE")
+            .match_([("username", "supabot"), ("age", "3")])
+    })
+    .await;
+
+    assert_query(
+        &request,
+        &[
+            ("status", "isdistinct.ONLINE"),
+            ("username", "eq.supabot"),
+            ("age", "eq.3"),
+        ],
+    );
+}

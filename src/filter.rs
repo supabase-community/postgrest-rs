@@ -27,6 +27,60 @@ pub(crate) fn push_quoted(out: &mut String, value: &str) {
 }
 
 impl Builder {
+    /// Filters on `column` with any PostgREST `operator`, such as
+    /// `isdistinct` or `imatch`: sends `column=operator.value`. `value` is
+    /// sent as it is, and PostgREST checks the operator, so an operator
+    /// without its own method here still works.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .filter("status", "isdistinct", "ONLINE");
+    /// ```
+    pub fn filter<T, U, V>(mut self, column: T, operator: U, value: V) -> Self
+    where
+        T: AsRef<str>,
+        U: AsRef<str>,
+        V: AsRef<str>,
+    {
+        self.queries.push((
+            column.as_ref().into(),
+            format!("{}.{}", operator.as_ref(), value.as_ref()),
+        ));
+        self
+    }
+
+    /// Finds the rows where each column of `pairs` equals its value: an
+    /// [`eq`](Builder::eq) filter for each pair.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .match_([("status", "ONLINE"), ("username", "supabot")]);
+    /// ```
+    pub fn match_<I, K, V>(self, pairs: I) -> Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        pairs
+            .into_iter()
+            .fold(self, |builder, (column, value)| builder.eq(column, value))
+    }
+
     /// Finds all rows which doesn't satisfy the filter.
     ///
     /// # Example
