@@ -278,7 +278,7 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.append_order("order".to_string(), columns.into());
+        self.append_order("order", columns.into());
         self
     }
 
@@ -321,23 +321,32 @@ impl Builder {
             "nullslast"
         };
         let term = format!("{}.{}.{}", columns.into(), direction, nulls);
-        self.append_order(key, term);
+        self.append_order(&key, term);
         self
     }
 
     /// Appends `term` to the `key` order param, so chained order calls send
     /// one param instead of duplicates.
-    fn append_order(&mut self, key: String, term: String) {
-        match self.queries.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, existing)) => {
+    fn append_order(&mut self, key: &str, term: String) {
+        match self.query_mut(key) {
+            Some(existing) => {
                 existing.push(',');
                 existing.push_str(&term);
             }
-            None => self.queries.push((key, term)),
+            None => self.queries.push((key.to_owned(), term)),
         }
     }
 
-    /// Limits the result with the specified `count`.
+    /// The value of the first `key` query param, if there is one.
+    fn query_mut(&mut self, key: &str) -> Option<&mut String> {
+        self.queries
+            .iter_mut()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+    }
+
+    /// Limits the result with the specified `count`, with the `limit` query
+    /// parameter. A later call replaces an earlier one.
     ///
     /// # Example
     ///
@@ -351,13 +360,17 @@ impl Builder {
     ///     .limit(20);
     /// ```
     pub fn limit(mut self, count: usize) -> Self {
-        self.headers
-            .insert("Range-Unit", HeaderValue::from_static("items"));
-        self.headers.insert(
-            "Range",
-            HeaderValue::from_str(&format!("0-{}", count - 1)).unwrap(),
-        );
+        self.set_query("limit", count);
         self
+    }
+
+    /// Sets the `key` query param, replacing any earlier value.
+    fn set_query(&mut self, key: &str, value: impl ToString) {
+        let value = value.to_string();
+        match self.query_mut(key) {
+            Some(existing) => *existing = value,
+            None => self.queries.push((key.to_owned(), value)),
+        }
     }
 
     /// Limits the result of a foreign table with the specified `count`.
@@ -377,12 +390,15 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.queries
-            .push((format!("{}.limit", foreign_table.into()), count.to_string()));
+        self.set_query(&format!("{}.limit", foreign_table.into()), count);
         self
     }
 
-    /// Limits the result to rows within the specified range, inclusive.
+    /// Limits the result to rows within the specified range, inclusive, with
+    /// the `offset` and `limit` query parameters.
+    ///
+    /// If `high` is below `low`, this sends `limit=0` and PostgREST rejects
+    /// the request (`416`, `PGRST103`).
     ///
     /// # Example
     ///
@@ -397,12 +413,13 @@ impl Builder {
     ///     .range(1, 4);
     /// ```
     pub fn range(mut self, low: usize, high: usize) -> Self {
-        self.headers
-            .insert("Range-Unit", HeaderValue::from_static("items"));
-        self.headers.insert(
-            "Range",
-            HeaderValue::from_str(&format!("{}-{}", low, high)).unwrap(),
-        );
+        let count = if high < low {
+            0
+        } else {
+            (high - low).saturating_add(1)
+        };
+        self.set_query("offset", low);
+        self.set_query("limit", count);
         self
     }
 
@@ -872,33 +889,52 @@ mod tests {
     }
 
     #[test]
-    fn limit_assert_range_header() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).limit(20);
-        assert_eq!(
-            builder.headers.get("Range").unwrap(),
-            HeaderValue::from_static("0-19")
-        );
+    fn limit_sets_limit_query_param() {
+        let builder = table_builder().limit(20);
+        assert_eq!(query_values(&builder, "limit"), ["20"]);
+    }
+
+    #[test]
+    fn limit_zero_sets_limit_zero() {
+        let builder = table_builder().limit(0);
+        assert_eq!(query_values(&builder, "limit"), ["0"]);
+    }
+
+    #[test]
+    fn later_limit_replaces_earlier_limit() {
+        let builder = table_builder().limit(5).limit(10);
+        assert_eq!(query_values(&builder, "limit"), ["10"]);
     }
 
     #[test]
     fn foreign_table_limit_assert_query() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client)
-            .foreign_table_limit(20, "some_table");
-        assert!(builder
-            .queries
-            .contains(&("some_table.limit".to_string(), "20".to_string())));
+        let builder = table_builder()
+            .foreign_table_limit(20, "some_table")
+            .foreign_table_limit(5, "some_table");
+        assert_eq!(query_values(&builder, "some_table.limit"), ["5"]);
     }
 
     #[test]
-    fn range_assert_range_header() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).range(10, 20);
-        assert_eq!(
-            builder.headers.get("Range").unwrap(),
-            HeaderValue::from_static("10-20")
-        );
+    fn range_sets_offset_and_limit() {
+        let builder = table_builder().range(10, 20);
+        assert_eq!(query_values(&builder, "offset"), ["10"]);
+        assert_eq!(query_values(&builder, "limit"), ["11"]);
+    }
+
+    #[test]
+    fn range_with_high_below_low_sends_limit_zero() {
+        let builder = table_builder().range(5, 3);
+        assert_eq!(query_values(&builder, "offset"), ["5"]);
+        assert_eq!(query_values(&builder, "limit"), ["0"]);
+    }
+
+    #[test]
+    fn limit_and_range_send_no_range_header() {
+        for builder in [table_builder().limit(5), table_builder().range(1, 4)] {
+            let request = builder.build().build().unwrap();
+            assert!(request.headers().get("Range").is_none());
+            assert!(request.headers().get("Range-Unit").is_none());
+        }
     }
 
     #[test]
@@ -994,14 +1030,9 @@ mod tests {
     }
 
     #[test]
-    fn count_keeps_limit_range() {
-        let request = table_builder()
-            .limit(5)
-            .exact_count()
-            .build()
-            .build()
-            .unwrap();
-        assert_eq!(request.headers()["Range"], "0-4");
+    fn count_keeps_limit() {
+        let builder = table_builder().limit(5).exact_count();
+        assert_eq!(query_values(&builder, "limit"), ["5"]);
     }
 
     #[test]
