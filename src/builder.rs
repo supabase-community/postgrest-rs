@@ -100,17 +100,29 @@ pub struct Builder {
 #[derive(Clone, Debug, Default)]
 struct Prefer {
     return_: Option<&'static str>,
+    /// Set by `upsert` only.
     resolution: Option<&'static str>,
+    /// Set by `ignore_duplicates`; replaces an upsert's resolution.
+    ignore_duplicates: bool,
     missing: Option<&'static str>,
     count: Option<&'static str>,
 }
 
 impl Prefer {
-    fn header_value(&self) -> Option<HeaderValue> {
+    /// The header value. A read sends only the count part.
+    fn header_value(&self, is_read: bool) -> Option<HeaderValue> {
+        let write = |part: Option<&'static str>| if is_read { None } else { part };
+        let resolution = self.resolution.map(|r| {
+            if self.ignore_duplicates {
+                "ignore-duplicates"
+            } else {
+                r
+            }
+        });
         let parts = [
-            ("return", self.return_),
-            ("resolution", self.resolution),
-            ("missing", self.missing),
+            ("return", write(self.return_)),
+            ("resolution", write(resolution)),
+            ("missing", write(self.missing)),
             ("count", self.count),
         ];
         let mut value = String::new();
@@ -961,6 +973,11 @@ impl Builder {
     /// A conflicting row is updated. To keep the existing row instead, add
     /// [`Builder::ignore_duplicates`].
     ///
+    /// For an array of rows, every column that any row has is written, as
+    /// with [`Builder::insert`]: a row that leaves out a column that another
+    /// row has sets it to `NULL` (or its default, with
+    /// [`Builder::default_to_null`]), also in an existing row it updates.
+    ///
     /// # Example
     ///
     /// ```
@@ -1020,7 +1037,7 @@ impl Builder {
     ///     .ignore_duplicates();
     /// ```
     pub fn ignore_duplicates(mut self) -> Self {
-        self.prefer.resolution = Some("ignore-duplicates");
+        self.prefer.ignore_duplicates = true;
         self
     }
 
@@ -1170,15 +1187,14 @@ impl Builder {
 
     /// Sets the method of a write, which returns the written rows unless
     /// [`Builder::returning`] says otherwise.
-    ///
-    /// An upsert keeps an earlier [`Builder::ignore_duplicates`]; any other
-    /// write clears it.
+    /// Clears the `columns` param of an earlier write.
     fn mutation(mut self, method: Method, resolution: Option<&'static str>) -> Self {
         self.method = method;
         self.prefer
             .return_
             .get_or_insert(Returning::Representation.prefer());
-        self.prefer.resolution = resolution.map(|r| self.prefer.resolution.unwrap_or(r));
+        self.prefer.resolution = resolution;
+        self.queries.retain(|(key, _)| key != "columns");
         self
     }
 
@@ -1252,7 +1268,7 @@ impl Builder {
             };
             self.headers.insert_user(key, &schema);
         }
-        if let Some(prefer) = self.prefer.header_value() {
+        if let Some(prefer) = self.prefer.header_value(is_read) {
             self.headers.map.insert("Prefer", prefer);
         }
         if is_read && self.maybe_single && self.query_mut("limit").is_none() {
@@ -1869,6 +1885,27 @@ mod tests {
         );
         let insert_after = upsert(table_builder()).ignore_duplicates().insert_raw("{}");
         assert_eq!(sent_prefer(insert_after).unwrap(), "return=representation");
+        let insert_before = table_builder().insert_raw("{}").ignore_duplicates();
+        assert_eq!(sent_prefer(insert_before).unwrap(), "return=representation");
+    }
+
+    #[test]
+    fn a_later_write_clears_the_columns() {
+        let rows = r#"[{"a": 1}]"#;
+        let update = table_builder().insert_raw(rows).update_raw(r#"{"b": 2}"#);
+        assert!(sent_query(update, "columns").is_empty());
+        let one_row = table_builder().insert_raw(rows).insert_raw(r#"{"b": 2}"#);
+        assert!(sent_query(one_row, "columns").is_empty());
+    }
+
+    #[test]
+    fn reads_send_only_the_count_preference() {
+        let builder = table_builder()
+            .select("*")
+            .returning(Returning::Minimal)
+            .default_to_null(false)
+            .exact_count();
+        assert_eq!(sent_prefer(builder).unwrap(), "count=exact");
     }
 
     #[test]

@@ -28,21 +28,31 @@ async fn delete_users(prefix: &str) -> Result<(), PostgrestError> {
 #[tokio::test]
 async fn ignore_duplicates_keeps_the_existing_row() -> Result<(), PostgrestError> {
     let client = Postgrest::new(REST_URL);
+    let prefix = "ignore-duplicates-";
+    let username = format!("{prefix}1");
+    delete_users(prefix).await?;
+    let _: Vec<User> = client
+        .from("users")
+        .insert(&json!({"username": username, "status": "OFFLINE"}))
+        .execute()
+        .await?;
+
     let written: Vec<User> = client
         .from("users")
-        .upsert(&json!([{"username": "kiwicopple", "status": "ONLINE"}]))
+        .upsert(&json!([{"username": username, "status": "ONLINE"}]))
         .ignore_duplicates()
         .execute()
         .await?;
-    assert_eq!(written, []);
-
     let user: User = client
         .from("users")
         .select("username,status")
-        .eq("username", "kiwicopple")
+        .eq("username", &username)
         .single()
         .execute()
         .await?;
+    delete_users(prefix).await?;
+
+    assert_eq!(written, []);
     assert_eq!(user.status.as_deref(), Some("OFFLINE"));
     Ok(())
 }

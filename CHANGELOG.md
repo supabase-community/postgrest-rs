@@ -114,6 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An insert or upsert of an array of rows sends the `columns` param with
   every key of every row, so a key that only later rows have is no longer
   dropped ([#93](https://github.com/supabase-community/postgrest-rs/issues/93)).
+  For an upsert, a row that leaves out a column another row has now sets
+  it to `NULL` in the row it updates, as in supabase-js.
 - Chained `order()` calls build one `order`
   parameter instead of duplicates
   ([#73](https://github.com/supabase-community/postgrest-rs/issues/73)).
