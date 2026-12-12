@@ -10,6 +10,7 @@ license = "Apache-2.0 OR MIT"
 keywords = ["postgres", "postgrest", "rest", "api"]
 categories = ["development-tools"]
 edition = "2021"
+rust-version = "1.85"
 
 [features]
 ## Typed request bodies and responses with serde:

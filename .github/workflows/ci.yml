@@ -28,6 +28,41 @@ jobs:
       - name: Run clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
 
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+    env:
+      # Resolve dependencies to versions that support `rust-version`. This
+      # cannot filter crates that declare no `rust-version`: if one of them
+      # breaks this job, pin it with `cargo update --precise`.
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read rust-version
+        id: msrv
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version // empty')
+          test -n "$version" || { echo "::error::rust-version is missing from Cargo.toml"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check
+        run: cargo check --all-targets --all-features
+
+      - name: Run unit tests
+        run: cargo test --all-features --lib
+
+      - name: Run doctests
+        run: cargo test --all-features --doc
+
   test:
     name: Test (PostgREST ${{ matrix.postgrest }})
     runs-on: ubuntu-latest

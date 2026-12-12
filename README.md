@@ -222,6 +222,16 @@ let user: User = client
     .await?;
 ```
 
+## Minimum supported Rust version
+
+The MSRV is Rust 1.85 (`rust-version` in `Cargo.toml`), the minimum of
+reqwest 0.13. CI builds the crate and runs the unit tests on it.
+
+The MSRV goes up only in a minor release, never in a patch release, and only
+to a Rust version released at least 6 months before. Raising it is not a
+breaking change. A commit that raises it must be a `feat:` commit, so that the
+release tooling makes a minor release.
+
 ## Supported PostgREST versions
 
 CI runs the integration tests against PostgREST v10.1.2 (the oldest supported
