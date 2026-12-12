@@ -29,7 +29,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .not("eq", "name", "New Zealand")
     ///     .select("*")
@@ -66,7 +66,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .and("name.eq.New Zealand,or(id.gte.1,capital.is.null)")
     ///     .select("*")
@@ -99,7 +99,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .or("name.eq.New Zealand,or(id.gte.1,capital.is.null)")
     ///     .select("*")
@@ -126,7 +126,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .eq("name", "New Zealand")
     ///     .select("*")
@@ -154,7 +154,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .neq("name", "China")
     ///     .select("*")
@@ -182,7 +182,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .gt("id", "20")
     ///     .select("*")
@@ -210,7 +210,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .gte("id", "20")
     ///     .select("*")
@@ -238,7 +238,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .lt("id", "20")
     ///     .select("*")
@@ -266,7 +266,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .lte("id", "20")
     ///     .select("*")
@@ -294,14 +294,14 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .like("name", "%United%")
     ///     .select("*")
     ///     .execute()
     ///     .await?;
     ///
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .like("name", "%United States%")
     ///     .select("*")
@@ -330,14 +330,14 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .ilike("name", "%United%")
     ///     .select("*")
     ///     .execute()
     ///     .await?;
     ///
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .ilike("name", "%united states%")
     ///     .select("*")
@@ -366,7 +366,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .is("name", "null")
     ///     .select("*")
@@ -397,21 +397,21 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .in_("name", vec!["China", "France"])
     ///     .select("*")
     ///     .execute()
     ///     .await?;
     ///
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
     ///     .in_("capitals", vec!["Beijing,China", "Paris,France"])
     ///     .select("*")
     ///     .execute()
     ///     .await?;
     ///
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("recipes")
     ///     .in_("food_supplies", vec!["carrot (big)", "carrot (small)"])
     ///     .select("*")
@@ -447,7 +447,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("users")
     ///     .cs("age_range", "(10,20)")
     ///     .select("*")
@@ -475,7 +475,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("users")
     ///     .cd("age_range", "(10,20)")
     ///     .select("*")
@@ -503,7 +503,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("users")
     ///     .sl("age_range", (10, 20))
     ///     .select("*")
@@ -530,7 +530,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("table")
     ///     .sr("age_range", (10, 20))
     ///     .select("*")
@@ -557,7 +557,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("table")
     ///     .nxl("age_range", (10, 20))
     ///     .select("*")
@@ -584,7 +584,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("table")
     ///     .nxr("age_range", (10, 20))
     ///     .select("*")
@@ -611,7 +611,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("table")
     ///     .adj("age_range", (10, 20))
     ///     .select("*")
@@ -638,7 +638,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("table")
     ///     .ov("age_range", "(10,20)")
     ///     .select("*")
@@ -666,7 +666,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("table")
     ///     .fts("phrase", "The Fat Cats", Some("english"))
     ///     .select("*")
@@ -699,7 +699,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("table")
     ///     .plfts("phrase", "The Fat Cats", None)
     ///     .select("*")
@@ -734,7 +734,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("table")
     ///     .phfts("phrase", "The Fat Cats", Some("english"))
     ///     .select("*")
@@ -769,7 +769,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let resp = Postgrest::new("http://localhost:3000")
+    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("table")
     ///     .wfts("phrase", "The Fat Cats", None)
     ///     .select("*")

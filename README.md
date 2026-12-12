@@ -9,134 +9,81 @@
 
 ## Usage
 
-Add this to your `Cargo.toml`:
+Add this to your `Cargo.toml`. The examples also use serde to derive the row
+types:
 
 ```toml
 [dependencies]
-postgrest = "1.0"
+postgrest = "2.0"
+serde = { version = "1", features = ["derive"] }
 ```
 
-Simple example:
+Read rows into your own type:
 
 ```rust
 use postgrest::Postgrest;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Country {
+    id: i64,
+    name: String,
+}
 
 let client = Postgrest::new("https://your.postgrest.endpoint");
-let resp = client
-    .from("your_table")
-    .select("*")
+let countries: Vec<Country> = client
+    .from("countries")
+    .select("id,name")
     .execute()
-    .await?;
-let body = resp
-    .text()
     .await?;
 ```
 
-Simple example with JWT auth
-
-```rust
-use postgrest::Postgrest;
-
-let client = Postgrest::new("https://your.postgrest.endpoint");
-let resp = client
-    .from("your_table")
-    .auth("VerySensitiveJWTValueAsStringOrStr")
-    .select("*")
-    .execute()
-    .await?;
-let body = resp
-    .text()
-    .await?;
-```
-
-Simplified example using a custom header (e.g. for API gateway authentication with Supabase).
+With Supabase, send the API key, and a user's JWT for row level security:
 
 ```rust
 use postgrest::Postgrest;
 
 let client = Postgrest::new("https://your.supabase.endpoint/rest/v1")
-    .insert_header("apikey", "ExampleAPIKeyValue"); // EXAMPLE ONLY!
-// Don't actually hard code this value, that's really bad. Use environment
-// variables like with the dotenv(https://crates.io/crates/dotenv) crate to inject
-let resp = client
-    .from("your_table")
-    .select("*")
-    .execute()
-    .await?;
-let body = resp
-    .text()
-    .await?;
-```
-
-**Secure** example with authenticated API gateway using the dotenv crate to correctly retrieve sensitive values.
-
-```rust
-use postgrest::Postgrest;
-use dotenv;
-
-dotenv::dotenv().ok();
-
-let client = Postgrest::new("https://your.supabase.endpoint/rest/v1")
-    .insert_header(
-        "apikey",
-        dotenv::var("SUPABASE_PUBLIC_API_KEY").unwrap())
-let resp = client
-    .from("your_table")
-    .select("*")
-    .execute()
-    .await?;
-let body = resp
-    .text()
-    .await?;
-```
-
-if you have RLS enabled you're required to add an extra header for this libary to  function correctly.
-
-```rust
-use postgrest::Postgrest;
-use dotenv;
-
-dotenv::dotenv().ok();
-
-let client = Postgrest::new("https://your.supabase.endpoint/rest/v1/")
-    .insert_header(
-        "apikey",
-        dotenv::var("SUPABASE_PUBLIC_API_KEY").unwrap())
-    .insert_header("Authorization", format!("Bearer {}", SERVICE_KEY));
-
-let resp = client
-    .from("your_table")
-    .select("*")
-    .execute()
-    .await?;
-let body = resp
-    .text()
-    .await?;
-```
-
-### Building Queries
-
-These examples assume you've already initialized the client.  The methods `.from()` and `.rpc()` initalizes the query builder inside the client.
-
-Using filters:
-
-```rust
-let resp = client
-    .from("your_table")
-    .eq("country", "Germany")
-    .gte("id", "20")
+    // Read keys from the environment; never hard-code them.
+    .insert_header("apikey", std::env::var("SUPABASE_ANON_KEY")?);
+let countries: Vec<Country> = client
+    .from("countries")
+    .auth(user_jwt)
     .select("*")
     .execute()
     .await?;
 ```
 
-Updating a table:
+To configure the HTTP client (timeouts, proxies, TLS), pass your own with
+`Postgrest::with_client(url, client)`. `postgrest::reqwest` is the reqwest
+version this crate uses.
+
+### Building queries
+
+`.from()` and `.rpc()` start a query builder. `execute()` sends it and
+deserializes the JSON response into the type you ask for: `Vec<T>` for rows,
+`T` with `.single()`.
+
+Writing rows from your own type:
 
 ```rust
-let resp = client
-    .from("your_table")
-    .eq("username", "soedirgo")
-    .update("{\"organization\": \"supabase\"}")
+use serde::Serialize;
+
+#[derive(Serialize)]
+struct NewCountry<'a> {
+    name: &'a str,
+}
+
+let inserted: Vec<Country> = client
+    .from("countries")
+    .insert(&[NewCountry { name: "Germany" }])
+    .execute()
+    .await?;
+
+let updated: Vec<Country> = client
+    .from("countries")
+    .eq("name", "Germany")
+    .update(&serde_json::json!({ "name": "Deutschland" }))
     .execute()
     .await?;
 ```
@@ -144,8 +91,8 @@ let resp = client
 Executing stored procedures:
 
 ```rust
-let resp = client
-    .rpc("add", "{\"a\": 1, \"b\": 2}")
+let sum: i64 = client
+    .rpc("add", &serde_json::json!({ "a": 1, "b": 2 }))
     .execute()
     .await?;
 ```
@@ -153,7 +100,7 @@ let resp = client
 _Not enough filters_:
 
 ```rust
-let resp = client
+let countries: Vec<Country> = client
     .from("countries")
     .eq("name", "New Zealand")                        // You can filter for equality...
     .gt("id", "20")
@@ -182,51 +129,30 @@ let resp = client
     .await?;
 ```
 
-### Errors
+### JSON strings and raw responses
 
-`execute()` returns an error for a non-2xx response: `PostgrestError::Api`,
-with PostgREST's `code`, `message`, `details` and `hint`. Use `send()` to get
-the response as it is, whatever its status.
-
-Check out the [API docs](https://docs.rs/postgrest) for more info!
-
-### Typed requests and responses with serde
-
-Turn on the `serde` feature:
-
-```toml
-[dependencies]
-postgrest = { version = "1.0", features = ["serde"] }
-```
+The typed methods have string forms: `insert_raw`, `upsert_raw`,
+`update_raw` and `rpc_raw` take the body as a JSON string. `execute_raw()`
+returns the response to read yourself, for example with `.csv()`:
 
 ```rust
-use postgrest::Postgrest;
-use serde::{Deserialize, Serialize};
-
-#[derive(Serialize)]
-struct NewUser<'a> { username: &'a str }
-
-#[derive(Deserialize)]
-struct User { username: String }
-
-let client = Postgrest::new("https://your.postgrest.endpoint");
-
-// Serialize the body with serde.
-let inserted: Vec<User> = client
-    .from("users")
-    .insert_json(&[NewUser { username: "soedirgo" }])?
-    .execute_json()
-    .await?;
-
-// Non-2xx responses become `PostgrestError::Api` with PostgREST's
-// `code`, `message`, `details` and `hint`.
-let user: User = client
-    .from("users")
-    .eq("username", "soedirgo")
-    .single()
-    .execute_json()
+let csv = client
+    .from("countries")
+    .select("*")
+    .csv()
+    .execute_raw()
+    .await?
+    .text()
     .await?;
 ```
+
+### Errors
+
+`execute()` and `execute_raw()` return an error for a non-2xx response:
+`PostgrestError::Api`, with PostgREST's `code`, `message`, `details` and
+`hint`. Use `send()` to get the response as it is, whatever its status.
+
+Check out the [API docs](https://docs.rs/postgrest) for more info!
 
 ## Minimum supported Rust version
 

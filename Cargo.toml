@@ -11,12 +11,6 @@ categories = ["development-tools"]
 edition = "2024"
 rust-version = "1.85"
 
-[features]
-## Typed request bodies and responses: `insert_json`, `upsert_json`,
-## `update_json`, `rpc_json` and `execute_json`. serde itself is always a
-## dependency, to parse PostgREST errors.
-serde = []
-
 [dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["query", "rustls"] }
 serde = "1"

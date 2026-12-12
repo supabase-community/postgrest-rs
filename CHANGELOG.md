@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - reqwest is now 0.13 (was 0.11). The reqwest types in the public API (the
   `RequestBuilder` from `Builder::build`, the `Response` from
-  `Builder::execute` and `Builder::send`, the `Error` from `Builder::send`
-  and in `PostgrestError::Request`, and the `HeaderMap` and `Client` that
+  `Builder::execute_raw` and `Builder::send`, the `Error` in
+  `PostgrestError::Request`, and the `HeaderMap` and `Client` that
   `Builder::new` takes) are the 0.13 types.
 - The minimum supported Rust version is 1.85, the minimum of reqwest 0.13.
 - Table and function names are percent-encoded as one path segment
@@ -28,16 +28,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `execute()` returns `Err(PostgrestError::Api(..))` for a non-2xx response,
   with PostgREST's `code`, `message`, `details` and `hint`
   ([#87](https://github.com/supabase-community/postgrest-rs/issues/87)). A
-  request error is `PostgrestError::Request`. `PostgrestError` and `ApiError`
-  no longer need the `serde` feature. To keep the old behaviour (`Ok` for any
-  status), call the new `send()`.
+  request error is `PostgrestError::Request`. To get the response whatever
+  its status, call the new `send()`.
+- Typed bodies and results are the main API, and the `serde` feature is gone:
+  serde is always a dependency
+  ([#88](https://github.com/supabase-community/postgrest-rs/issues/88)). The
+  short names take and return your serde types; the JSON-string forms have a
+  `_raw` suffix:
+
+  | 1.x | 2.0 |
+  | --- | --- |
+  | `insert("[..]")`, `upsert(..)`, `update(..)` | `insert_raw(..)`, `upsert_raw(..)`, `update_raw(..)` |
+  | `client.rpc("fn", "{..}")` | `client.rpc_raw("fn", "{..}")` |
+  | `execute()` returning the response | `execute_raw()` |
+  | `insert_json(&rows)?`, `upsert_json`, `update_json`, `rpc_json` | `insert(&rows)`, `upsert`, `update`, `rpc` |
+  | `execute_json::<T>()` | `execute::<T>()` |
+
+  A body that cannot be serialized is `PostgrestError::Serialize` from
+  `execute()`, so the chain no longer needs `?`. `execute()` reads an empty
+  body as JSON `null`, so `execute::<()>()` works for a write without a
+  returned body. `Builder::build()` returns a `Result`, and
+  `From<serde_json::Error> for PostgrestError` is removed.
 
 ### Added
 
-- `serde` feature: `insert_json`, `upsert_json`, `update_json`, `rpc_json` and
-  `execute_json`. A non-2xx response becomes `PostgrestError::Api` with
-  PostgREST's `code`, `message`, `details` and `hint`
-  ([#35](https://github.com/supabase-community/postgrest-rs/issues/35)).
+- Typed requests and responses with serde: `insert`, `upsert`, `update` and
+  `rpc` take any `Serialize` body, and `execute::<T>()` deserializes the
+  result ([#35](https://github.com/supabase-community/postgrest-rs/issues/35),
+  [#88](https://github.com/supabase-community/postgrest-rs/issues/88)).
 - Response formats: `csv()`, `geojson()`, `explain()` and
   `explain_with_options()`.
 - `Debug` for `Postgrest` and `Builder`.

@@ -3,53 +3,54 @@
 //! [PostgREST][postgrest] client-side library.
 //!
 //! This library is a thin wrapper that brings an ORM-like interface to
-//! PostgREST.
+//! PostgREST. Request bodies and results are typed with serde.
 //!
 //! ## Usage
 //!
-//! Simple example:
+//! Reading rows into your own type:
 //! ```
 //! use postgrest::Postgrest;
+//! use serde::Deserialize;
 //!
-//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! #[derive(Deserialize)]
+//! struct Country {
+//!     id: i64,
+//!     name: String,
+//! }
+//!
+//! # async fn run() -> Result<(), postgrest::PostgrestError> {
 //! let client = Postgrest::new("https://your.postgrest.endpoint");
-//! let resp = client
-//!     .from("your_table")
-//!     .select("*")
-//!     .execute()
-//!     .await?;
-//! let body = resp
-//!     .text()
-//!     .await?;
-//! # Ok(())
-//! # }
-//! ```
-//!
-//! Using filters:
-//! ```
-//! # use postgrest::Postgrest;
-//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-//! # let client = Postgrest::new("https://your.postgrest.endpoint");
-//! let resp = client
+//! let countries: Vec<Country> = client
 //!     .from("countries")
+//!     .select("id,name")
 //!     .eq("name", "Germany")
-//!     .gte("id", "20")
-//!     .select("*")
 //!     .execute()
 //!     .await?;
 //! # Ok(())
 //! # }
 //! ```
 //!
-//! Updating a table:
+//! Writing rows from your own type:
 //! ```
 //! # use postgrest::Postgrest;
-//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! use serde::{Deserialize, Serialize};
+//!
+//! #[derive(Serialize)]
+//! struct NewUser<'a> {
+//!     username: &'a str,
+//! }
+//!
+//! #[derive(Deserialize)]
+//! struct User {
+//!     username: String,
+//!     status: String,
+//! }
+//!
+//! # async fn run() -> Result<(), postgrest::PostgrestError> {
 //! # let client = Postgrest::new("https://your.postgrest.endpoint");
-//! let resp = client
+//! let inserted: Vec<User> = client
 //!     .from("users")
-//!     .eq("username", "soedirgo")
-//!     .update("{\"organization\": \"supabase\"}")
+//!     .insert(&[NewUser { username: "soedirgo" }])
 //!     .execute()
 //!     .await?;
 //! # Ok(())
@@ -59,15 +60,25 @@
 //! Executing stored procedures:
 //! ```
 //! # use postgrest::Postgrest;
-//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! use serde_json::json;
+//!
+//! # async fn run() -> Result<(), postgrest::PostgrestError> {
 //! # let client = Postgrest::new("https://your.postgrest.endpoint");
-//! let resp = client
-//!     .rpc("add", r#"{"a": 1, "b": 2}"#)
+//! let sum: i64 = client
+//!     .rpc("add", &json!({ "a": 1, "b": 2 }))
 //!     .execute()
 //!     .await?;
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! JSON strings work too: [`Builder::insert_raw`], [`Builder::upsert_raw`],
+//! [`Builder::update_raw`] and [`Postgrest::rpc_raw`] take the body as a
+//! string, and [`Builder::execute_raw`] returns the response to read
+//! yourself.
+//!
+//! A non-2xx response is [`PostgrestError::Api`], with PostgREST's `code`,
+//! `message`, `details` and `hint`.
 //!
 //! Check out the [README][readme] for more info.
 //!
@@ -79,8 +90,6 @@
 mod builder;
 mod error;
 mod filter;
-#[cfg(feature = "serde")]
-mod serde_support;
 
 use builder::Headers;
 pub use builder::{Builder, ExplainOptions, PlanFormat};
@@ -89,6 +98,7 @@ pub use error::{ApiError, PostgrestError};
 /// [`Postgrest::with_client`] without a version mismatch.
 pub use reqwest;
 use reqwest::Client;
+use serde::Serialize;
 
 /// A PostgREST client: the base URL, the schema and the headers sent with
 /// every request. [`Postgrest::from`] and [`Postgrest::rpc`] start a
@@ -217,7 +227,35 @@ impl Postgrest {
         self.builder(join_url(&self.url, &[table.as_ref()]))
     }
 
-    /// Perform a stored procedure call.
+    /// Performs a stored procedure call with serializable `params`.
+    ///
+    /// If `params` cannot be serialized to JSON, [`Builder::execute`]
+    /// returns [`PostgrestError::Serialize`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// let client = Postgrest::new("http://your.postgrest.endpoint");
+    /// let product: i64 = client
+    ///     .rpc("multiply", &json!({ "a": 1, "b": 2 }))
+    ///     .execute()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn rpc<T, U>(&self, function: T, params: &U) -> Builder
+    where
+        T: AsRef<str>,
+        U: Serialize + ?Sized,
+    {
+        self.rpc_builder(function.as_ref()).rpc_json(params)
+    }
+
+    /// Performs a stored procedure call with `params`, a JSON string.
     ///
     /// # Example
     ///
@@ -225,15 +263,18 @@ impl Postgrest {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("http://your.postgrest.endpoint");
-    /// client.rpc("multiply", r#"{"a": 1, "b": 2}"#);
+    /// client.rpc_raw("multiply", r#"{"a": 1, "b": 2}"#);
     /// ```
-    pub fn rpc<T, U>(&self, function: T, params: U) -> Builder
+    pub fn rpc_raw<T, U>(&self, function: T, params: U) -> Builder
     where
         T: AsRef<str>,
         U: Into<String>,
     {
-        self.builder(join_url(&self.url, &["rpc", function.as_ref()]))
-            .rpc(params)
+        self.rpc_builder(function.as_ref()).rpc(params)
+    }
+
+    fn rpc_builder(&self, function: &str) -> Builder {
+        self.builder(join_url(&self.url, &["rpc", function]))
     }
 
     fn builder(&self, url: String) -> Builder {
@@ -310,6 +351,7 @@ mod tests {
             .insert_header("apikey", "bad\nkey")
             .from("table")
             .build()
+            .unwrap()
             .build();
         assert!(result.unwrap_err().is_builder());
     }
@@ -318,14 +360,22 @@ mod tests {
     fn invalid_header_name_is_a_build_error() {
         let result = Postgrest::new(REST_URL)
             .insert_header("bad name", "value")
-            .rpc("function", "{}")
+            .rpc_raw("function", "{}")
             .build()
+            .unwrap()
             .build();
         assert!(result.unwrap_err().is_builder());
     }
 
     fn sent_url(builder: Builder) -> String {
-        builder.build().build().unwrap().url().as_str().to_owned()
+        builder
+            .build()
+            .unwrap()
+            .build()
+            .unwrap()
+            .url()
+            .as_str()
+            .to_owned()
     }
 
     #[test]
@@ -341,7 +391,7 @@ mod tests {
                 "http://localhost:3000/users"
             );
             assert_eq!(
-                sent_url(client.rpc("add", "{}")),
+                sent_url(client.rpc_raw("add", "{}")),
                 "http://localhost:3000/rpc/add"
             );
         }
@@ -373,7 +423,7 @@ mod tests {
             "http://localhost:3000/a%3Fb%23c%2Fd"
         );
         assert_eq!(
-            sent_url(client.rpc("my fn", "{}")),
+            sent_url(client.rpc_raw("my fn", "{}")),
             "http://localhost:3000/rpc/my%20fn"
         );
     }
