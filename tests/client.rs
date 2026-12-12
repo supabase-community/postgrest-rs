@@ -1,4 +1,4 @@
-use postgrest::{Postgrest, PostgrestError};
+use postgrest::{OrderOptions, Postgrest, PostgrestError};
 
 use serde_json::{Value, json};
 use std::error::Error;
@@ -232,14 +232,14 @@ async fn explain_plan() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn chained_order_with_options() -> Result<(), Box<dyn Error>> {
+async fn chained_order() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let resp = client
         .from("messages")
         .select("id")
         .eq("username", "supabot")
-        .order_with_options("username", None::<&str>, true, false)
-        .order_with_options("id", None::<&str>, false, false)
+        .order("username", OrderOptions::default())
+        .order("id", OrderOptions::default().descending())
         .execute_raw()
         .await?;
     assert!(resp.is_success(), "status {}", resp.status());
@@ -275,7 +275,7 @@ async fn select_with_count_returns_all_rows() -> Result<(), Box<dyn Error>> {
     let resp = client
         .from("channels")
         .select("slug")
-        .order("id")
+        .order("id", OrderOptions::default())
         .exact_count()
         .execute_raw()
         .await?;
@@ -294,7 +294,7 @@ async fn select_with_limit_and_count() -> Result<(), Box<dyn Error>> {
     let resp = client
         .from("channels")
         .select("slug")
-        .order("id")
+        .order("id", OrderOptions::default())
         .limit(1)
         .exact_count()
         .execute_raw()
@@ -357,7 +357,7 @@ async fn range_returns_rows_in_range() -> Result<(), Box<dyn Error>> {
     let resp = client
         .from("channels")
         .select("slug")
-        .order("id")
+        .order("id", OrderOptions::default())
         .range(1, 1)
         .execute_raw()
         .await?;
@@ -435,6 +435,29 @@ async fn base_url_with_trailing_slash() -> Result<(), Box<dyn Error>> {
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body[0]["username"], "supabot");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn referenced_options_apply_to_the_embedded_rows() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let rows: Value = client
+        .from("channels")
+        .select("id,messages(id)")
+        .order("id", OrderOptions::default())
+        .referenced_order("messages", "id", OrderOptions::default())
+        .referenced_range("messages", 0, 0)
+        .execute()
+        .await?;
+
+    assert_eq!(
+        rows,
+        json!([
+            {"id": 1, "messages": [{"id": 1}]},
+            {"id": 2, "messages": [{"id": 2}]},
+        ])
+    );
 
     Ok(())
 }
