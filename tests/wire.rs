@@ -600,3 +600,11 @@ async fn head_sends_a_head_request() {
     assert_eq!(request.method.as_str(), "HEAD");
     assert_eq!(header(&request, "prefer"), Some("count=exact"));
 }
+
+#[tokio::test]
+async fn head_leaves_a_write_as_it_is() {
+    let request = sent(|client| client.from("users").head().delete()).await;
+    assert_eq!(request.method.as_str(), "DELETE");
+    let request = sent(|client| client.from("users").delete().head()).await;
+    assert_eq!(request.method.as_str(), "DELETE");
+}

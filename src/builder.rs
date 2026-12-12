@@ -90,6 +90,8 @@ pub struct Builder {
     body: Option<Result<String, Arc<serde_json::Error>>>,
     /// Set by `maybe_single`: `execute` reads "no row" as JSON `null`.
     maybe_single: bool,
+    /// Set by `head`: `build` sends a read as `HEAD`.
+    head: bool,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
@@ -380,6 +382,7 @@ impl Builder {
             prefer: Prefer::default(),
             body: None,
             maybe_single: false,
+            head: false,
             client,
         };
         builder
@@ -686,8 +689,12 @@ impl Builder {
         self.set_query(&param_key(table, "limit"), count);
     }
 
-    /// Sends a `HEAD` request: the response has the headers of a read,
-    /// such as the count of [`Builder::exact_count`], but no rows.
+    /// Sends a read as a `HEAD` request: the response has the headers of
+    /// the read, such as the count of [`Builder::exact_count`], but no rows.
+    /// An insert, upsert, update or delete is sent as it is.
+    ///
+    /// An error response has no body either, so its [`PostgrestError::Api`]
+    /// has the status but no PostgREST code or message.
     ///
     /// # Example
     ///
@@ -696,19 +703,18 @@ impl Builder {
     ///
     /// # async fn run() -> Result<(), postgrest::PostgrestError> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let users = client
+    /// let ((), total) = client
     ///     .from("users")
     ///     .select("*")
     ///     .exact_count()
     ///     .head()
-    ///     .execute_raw()
-    ///     .await?
-    ///     .count();
+    ///     .execute_with_count()
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
     pub fn head(mut self) -> Self {
-        self.method = Method::HEAD;
+        self.head = true;
         self
     }
 
@@ -720,7 +726,7 @@ impl Builder {
     /// Retrieves the (accurate) total size of the result.
     ///
     /// The rows are still returned, unless you add [`Builder::head`]. Read
-    /// the total with [`Response::count`].
+    /// the total with [`Builder::execute_with_count`] or [`Response::count`].
     ///
     /// # Example
     ///
@@ -1312,9 +1318,14 @@ impl Builder {
                     .insert("Accept", HeaderValue::from_static(OBJECT_JSON));
             }
         }
+        let method = if is_read && self.head {
+            Method::HEAD
+        } else {
+            self.method
+        };
         let request = self
             .client
-            .request(self.method, self.url)
+            .request(method, self.url)
             .query(&self.queries)
             .body(body);
         Ok(self.headers.apply(request))
@@ -1360,17 +1371,49 @@ impl Builder {
     where
         T: DeserializeOwned,
     {
-        if !self.maybe_single {
-            return self.execute_raw().await?.json().await;
-        }
-        if self.is_read() {
-            return at_most_one(&self.execute_raw().await?.bytes().await?);
-        }
-        match self.execute_raw().await {
-            Ok(resp) => resp.json().await,
-            Err(PostgrestError::Api(error)) if is_no_row(&error) => null(),
-            Err(error) => Err(error),
-        }
+        Ok(self.execute_with_count().await?.0)
+    }
+
+    /// Like [`Builder::execute`], and also returns the total number of rows
+    /// of [`Builder::exact_count`], [`Builder::planned_count`] or
+    /// [`Builder::estimated_count`] (see [`Response::count`]).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let (page, total): (Vec<serde_json::Value>, _) = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .range(0, 9)
+    ///     .exact_count()
+    ///     .execute_with_count()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn execute_with_count<T>(self) -> Result<(T, Option<u64>), PostgrestError>
+    where
+        T: DeserializeOwned,
+    {
+        let (maybe_single, is_read) = (self.maybe_single, self.is_read());
+        let resp = match self.execute_raw().await {
+            Ok(resp) => resp,
+            Err(PostgrestError::Api(error)) if maybe_single && !is_read && is_no_row(&error) => {
+                return Ok((null()?, None));
+            }
+            Err(error) => return Err(error),
+        };
+        let count = resp.count();
+        let rows = if maybe_single && is_read {
+            at_most_one(&resp.bytes().await?)?
+        } else {
+            resp.json().await?
+        };
+        Ok((rows, count))
     }
 
     /// Executes the PostgREST request and returns the response, for a body
