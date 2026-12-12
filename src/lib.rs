@@ -215,15 +215,16 @@ impl Postgrest {
 /// segments are joined as text, and reqwest reports the error when the
 /// request is sent.
 fn join_url(base: &str, segments: &[&str]) -> String {
-    if let Ok(mut url) = reqwest::Url::parse(base) {
-        let appended = url.path_segments_mut().map(|mut path| {
-            path.pop_if_empty().extend(segments);
-        });
-        if appended.is_ok() {
-            return url.into();
-        }
-    }
-    format!("{}/{}", base.trim_end_matches('/'), segments.join("/"))
+    reqwest::Url::parse(base)
+        .ok()
+        .and_then(|mut url| {
+            url.path_segments_mut()
+                .ok()?
+                .pop_if_empty()
+                .extend(segments);
+            Some(url.into())
+        })
+        .unwrap_or_else(|| format!("{}/{}", base.trim_end_matches('/'), segments.join("/")))
 }
 
 #[cfg(test)]
