@@ -1,23 +1,23 @@
 use crate::Builder;
 
-/// Formats one value of a PostgREST list, such as `in.(a,b)`. A value with
-/// a reserved character, or an empty value, goes in double quotes, with `"`
-/// and `\` escaped by a backslash.
-fn quote_list_value(value: &str) -> String {
-    let reserved = |c: char| matches!(c, ',' | '(' | ')' | '"' | '\\') || c.is_whitespace();
-    if !value.is_empty() && !value.contains(reserved) {
-        return value.to_owned();
+/// Appends one value of a PostgREST list, such as `in.(a,b)`, to `out`. A
+/// value with a reserved character, or an empty value, goes in double
+/// quotes, with `"` and `\` escaped by a backslash.
+fn push_list_value(out: &mut String, value: &str) {
+    let needs_quotes = value.is_empty()
+        || value.contains(|c: char| matches!(c, ',' | '(' | ')' | '"' | '\\') || c.is_whitespace());
+    if !needs_quotes {
+        out.push_str(value);
+        return;
     }
-    let mut quoted = String::with_capacity(value.len() + 2);
-    quoted.push('"');
+    out.push('"');
     for c in value.chars() {
         if matches!(c, '"' | '\\') {
-            quoted.push('\\');
+            out.push('\\');
         }
-        quoted.push(c);
+        out.push(c);
     }
-    quoted.push('"');
-    quoted
+    out.push('"');
 }
 
 impl Builder {
@@ -426,12 +426,15 @@ impl Builder {
         U: IntoIterator<Item = V>,
         V: AsRef<str>,
     {
-        let values: Vec<String> = values
-            .into_iter()
-            .map(|value| quote_list_value(value.as_ref()))
-            .collect();
-        self.queries
-            .push((column.as_ref().into(), format!("in.({})", values.join(","))));
+        let mut list = String::from("in.(");
+        for (i, value) in values.into_iter().enumerate() {
+            if i > 0 {
+                list.push(',');
+            }
+            push_list_value(&mut list, value.as_ref());
+        }
+        list.push(')');
+        self.queries.push((column.as_ref().into(), list));
         self
     }
 
