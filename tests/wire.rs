@@ -656,3 +656,55 @@ async fn filter_and_match_build_the_query() {
         ],
     );
 }
+
+#[tokio::test]
+async fn rpc_get_sends_the_params_in_the_query() {
+    let request = sent(|client| {
+        client
+            .rpc(
+                "users_with_status",
+                &serde_json::json!({
+                    "statuses": ["ONLINE", "a,b"],
+                    "name": "a,b",
+                    "limit_to": 3,
+                    "unset": null,
+                    "grid": [[1, null], [3, 4]],
+                }),
+            )
+            .get()
+            .eq("username", "supabot")
+    })
+    .await;
+
+    assert_eq!(request.method.as_str(), "GET");
+    assert!(request.body.is_empty());
+    assert_query(
+        &request,
+        &[
+            ("username", "eq.supabot"),
+            ("grid", r#"{{"1",NULL},{"3","4"}}"#),
+            ("limit_to", "3"),
+            ("name", "a,b"),
+            ("statuses", r#"{"ONLINE","a,b"}"#),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn get_leaves_a_table_request_as_it_is() {
+    let request = sent(|client| client.from("users").delete().get()).await;
+    assert_eq!(request.method.as_str(), "DELETE");
+}
+
+#[tokio::test]
+async fn head_sends_an_rpc_as_a_head_request() {
+    let request = sent(|client| {
+        client
+            .rpc("get_status", &serde_json::json!({"name_param": "supabot"}))
+            .exact_count()
+            .head()
+    })
+    .await;
+    assert_eq!(request.method.as_str(), "HEAD");
+    assert_query(&request, &[("name_param", "supabot")]);
+}

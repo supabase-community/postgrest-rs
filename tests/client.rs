@@ -513,3 +513,33 @@ async fn filter_and_match_find_the_rows() -> Result<(), Box<dyn Error>> {
     assert_eq!(by_match, json!([{"username": "kiwicopple"}]));
     Ok(())
 }
+
+#[tokio::test]
+async fn rpc_with_get_takes_filters_and_counts() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let status: String = client
+        .rpc("get_status", &json!({"name_param": "supabot"}))
+        .get()
+        .execute()
+        .await?;
+    assert_eq!(status, "ONLINE");
+
+    let (users, total): (Value, _) = client
+        .rpc(
+            "users_with_status",
+            &json!({"statuses": ["ONLINE", "OFFLINE"]}),
+        )
+        .get()
+        .select("username")
+        .in_("username", ["supabot", "kiwicopple"])
+        .order("username", OrderOptions::default())
+        .exact_count()
+        .execute_with_count()
+        .await?;
+    assert_eq!(
+        users,
+        json!([{"username": "kiwicopple"}, {"username": "supabot"}])
+    );
+    assert_eq!(total, Some(2));
+    Ok(())
+}

@@ -49,6 +49,12 @@ RETURNS user_status AS $$
   SELECT status from users WHERE username=name_param;
 $$ LANGUAGE SQL IMMUTABLE;
 
+-- A read-only function that returns rows, for RPC with GET
+CREATE FUNCTION public.users_with_status(statuses user_status[])
+RETURNS SETOF users AS $$
+  SELECT * FROM users WHERE status = ANY(statuses);
+$$ LANGUAGE SQL STABLE;
+
 -- SECOND SCHEMA USERS
 CREATE TYPE personal.user_status AS ENUM ('ONLINE', 'OFFLINE');
 CREATE TABLE personal.users(

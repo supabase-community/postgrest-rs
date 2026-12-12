@@ -92,6 +92,8 @@ pub struct Builder {
     maybe_single: bool,
     /// Set by `head`: `build` sends a read as `HEAD`.
     head: bool,
+    /// Set by `Postgrest::rpc`.
+    rpc: bool,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
@@ -392,6 +394,7 @@ impl Builder {
             body: None,
             maybe_single: false,
             head: false,
+            rpc: false,
             client,
         };
         builder
@@ -700,7 +703,8 @@ impl Builder {
 
     /// Sends a read as a `HEAD` request: the response has the headers of
     /// the read, such as the count of [`Builder::exact_count`], but no rows.
-    /// An insert, upsert, update, delete or `POST` RPC is sent as it is.
+    /// An insert, upsert, update or delete is sent as it is. An RPC is sent
+    /// with its params in the query string, as with [`Builder::get`].
     ///
     /// The empty body reads as JSON `null`, so execute it as `()`, as in
     /// `execute_with_count::<()>()`: a `Vec<T>` fails to deserialize, and an
@@ -728,6 +732,9 @@ impl Builder {
     /// ```
     pub fn head(mut self) -> Self {
         self.head = true;
+        if self.rpc {
+            self.method = Method::GET;
+        }
         self
     }
 
@@ -808,6 +815,11 @@ impl Builder {
     pub fn single(mut self) -> Self {
         self.set_accept(HeaderValue::from_static(OBJECT_JSON));
         self
+    }
+
+    /// Whether `max_affected` applies: an update, a delete or a `POST` RPC.
+    fn can_limit(&self) -> bool {
+        matches!(self.method, Method::PATCH | Method::DELETE) || (self.rpc && !self.is_read())
     }
 
     /// Whether the request only reads (`GET` or `HEAD`).
@@ -1113,7 +1125,7 @@ impl Builder {
         self
     }
 
-    /// Makes an update or delete fail, and change nothing, if it would
+    /// Makes an update, delete or `POST` RPC fail, and change nothing, if it would
     /// change more than `count` rows (`Prefer: handling=strict,
     /// max-affected=count`). The error is [`PostgrestError::Api`] with code
     /// `PGRST124`. Other requests do not send it. PostgREST 13 or later;
@@ -1312,6 +1324,37 @@ impl Builder {
     /// body.
     pub(crate) fn rpc(mut self) -> Self {
         self.method = Method::POST;
+        self.rpc = true;
+        self
+    }
+
+    /// Calls the function of [`Postgrest::rpc`](crate::Postgrest::rpc) with
+    /// `GET` instead of `POST`, for a `STABLE` or `IMMUTABLE` function: the
+    /// params go in the query string, so the response can be cached or
+    /// served by a read replica. Filters, [`Builder::head`] and the counts
+    /// apply to its result as to a table read. Has no effect on a table.
+    ///
+    /// The params must be a JSON object. Each param is sent as text: an
+    /// array as a PostgreSQL array literal such as `{"a","b"}`, an object as
+    /// JSON. A `null` param is left out, so the function's default applies;
+    /// executing a `GET` RPC whose params are not an object returns
+    /// [`PostgrestError::Serialize`](crate::PostgrestError::Serialize).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .rpc("get_status", &json!({ "name_param": "supabot" }))
+    ///     .get();
+    /// ```
+    pub fn get(mut self) -> Self {
+        if self.rpc {
+            self.method = Method::GET;
+        }
         self
     }
 
@@ -1322,12 +1365,16 @@ impl Builder {
     /// [`PostgrestError::Serialize`] if a typed body cannot be serialized.
     pub fn build(mut self) -> Result<RequestBuilder, PostgrestError> {
         let is_read = self.is_read();
-        let body = self
+        let mut body = self
             .body
             .take()
             .transpose()
             .map_err(PostgrestError::Serialize)?
             .unwrap_or_default();
+        if self.rpc && is_read {
+            self.queries.extend(params_of(&body)?);
+            body.clear();
+        }
         if let Some(schema) = self.schema.take() {
             let key = if is_read {
                 "Accept-Profile"
@@ -1336,10 +1383,7 @@ impl Builder {
             };
             self.headers.insert_user(key, &schema);
         }
-        if let Some(prefer) = self.prefer.header_value(
-            is_read,
-            matches!(self.method, Method::PATCH | Method::DELETE),
-        ) {
+        if let Some(prefer) = self.prefer.header_value(is_read, self.can_limit()) {
             self.headers.map.insert("Prefer", prefer);
         }
         if is_read && self.maybe_single && self.query_mut("limit").is_none() {
@@ -1514,6 +1558,52 @@ fn is_no_row(error: &ApiError) -> bool {
             .details
             .as_deref()
             .is_some_and(|details| details.contains(" 0 rows"))
+}
+
+/// The query params of a `GET` RPC: each param of the JSON object `body`
+/// as text, without the `null` ones.
+fn params_of(body: &str) -> Result<Vec<(String, String)>, PostgrestError> {
+    use serde_json::Value;
+    if body.is_empty() {
+        return Ok(Vec::new());
+    }
+    let params: serde_json::Map<String, Value> =
+        serde_json::from_str(body).map_err(|error| PostgrestError::Serialize(Arc::new(error)))?;
+    Ok(params
+        .into_iter()
+        .filter(|(_, value)| !value.is_null())
+        .map(|(name, value)| {
+            let value = match value {
+                Value::String(text) => text,
+                Value::Array(items) => {
+                    let mut array = String::new();
+                    push_array(&mut array, items);
+                    array
+                }
+                other => other.to_string(),
+            };
+            (name, value)
+        })
+        .collect())
+}
+
+/// Writes `items` as a PostgreSQL array literal: inner arrays nest, `null`
+/// is `NULL` and any other item is quoted.
+fn push_array(out: &mut String, items: Vec<serde_json::Value>) {
+    use serde_json::Value;
+    out.push('{');
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match item {
+            Value::Null => out.push_str("NULL"),
+            Value::Array(items) => push_array(out, items),
+            Value::String(text) => push_quoted(out, &text),
+            other => push_quoted(out, &other.to_string()),
+        }
+    }
+    out.push('}');
 }
 
 /// JSON `null` as `T`.
