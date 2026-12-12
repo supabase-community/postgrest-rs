@@ -249,3 +249,20 @@ async fn chained_order_with_options() -> Result<(), Box<dyn Error>> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn insert_with_count_keeps_representation() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let resp = client
+        .from("messages")
+        .insert(r#"[{"message": "counted", "channel_id": 1, "username": "kiwicopple"}]"#)
+        .exact_count()
+        .execute()
+        .await?;
+    assert_eq!(resp.status().as_u16(), 201);
+    let body = json::parse(&resp.text().await?)?;
+
+    assert_eq!(body[0]["message"], "counted");
+
+    Ok(())
+}
