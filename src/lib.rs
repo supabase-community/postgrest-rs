@@ -83,6 +83,9 @@ mod serde_support;
 
 use builder::Headers;
 pub use builder::{Builder, ExplainOptions, PlanFormat};
+/// The `reqwest` version this crate uses, to build the client for
+/// [`Postgrest::with_client`] without a version mismatch.
+pub use reqwest;
 use reqwest::Client;
 #[cfg(feature = "serde")]
 pub use serde_support::{ApiError, PostgrestError};
@@ -102,9 +105,8 @@ pub struct Postgrest {
 }
 
 impl Postgrest {
-    /// Creates a Postgrest client with a default `reqwest::Client`. To set
-    /// timeouts, proxies, TLS roots or other HTTP options, use
-    /// [`Postgrest::with_client`].
+    /// Creates a Postgrest client with a default `reqwest::Client`. To
+    /// configure the HTTP client, use [`Postgrest::with_client`].
     ///
     /// # Example
     ///
@@ -132,13 +134,11 @@ impl Postgrest {
     ///
     /// use postgrest::Postgrest;
     ///
-    /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let http = reqwest::Client::builder()
+    /// let http = postgrest::reqwest::Client::builder()
     ///     .timeout(Duration::from_secs(10))
     ///     .build()?;
     /// let client = Postgrest::with_client("http://your.postgrest.endpoint", http);
-    /// # Ok(())
-    /// # }
+    /// # Ok::<(), postgrest::reqwest::Error>(())
     /// ```
     pub fn with_client<T>(url: T, client: Client) -> Self
     where

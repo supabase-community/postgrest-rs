@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Postgrest::with_client()` sends requests with your own `reqwest::Client`,
   for timeouts, proxies, TLS roots or a shared connection pool
   ([#86](https://github.com/supabase-community/postgrest-rs/issues/86)).
+  `postgrest::reqwest` re-exports the reqwest version the crate uses.
 
 ### Fixed
 
