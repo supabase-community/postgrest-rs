@@ -76,10 +76,14 @@
 
 mod builder;
 mod filter;
+#[cfg(feature = "serde")]
+mod serde_support;
 
 pub use builder::Builder;
 use reqwest::header::{HeaderMap, HeaderValue, IntoHeaderName};
 use reqwest::Client;
+#[cfg(feature = "serde")]
+pub use serde_support::{ApiError, PostgrestError};
 
 #[derive(Clone, Debug)]
 pub struct Postgrest {

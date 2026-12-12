@@ -184,6 +184,44 @@ let resp = client
 
 Check out the [API docs](https://docs.rs/postgrest) for more info!
 
+### Typed requests and responses with serde
+
+Turn on the `serde` feature:
+
+```toml
+[dependencies]
+postgrest = { version = "1.0", features = ["serde"] }
+```
+
+```rust
+use postgrest::Postgrest;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize)]
+struct NewUser<'a> { username: &'a str }
+
+#[derive(Deserialize)]
+struct User { username: String }
+
+let client = Postgrest::new("https://your.postgrest.endpoint");
+
+// Serialize the body with serde.
+let inserted: Vec<User> = client
+    .from("users")
+    .insert_json(&[NewUser { username: "soedirgo" }])?
+    .execute_json()
+    .await?;
+
+// Non-2xx responses become `PostgrestError::Api` with PostgREST's
+// `code`, `message`, `details` and `hint`.
+let user: User = client
+    .from("users")
+    .eq("username", "soedirgo")
+    .single()
+    .execute_json()
+    .await?;
+```
+
 ## Contributing
 
 Contributions are welcome! There might be some features you want in, or some
