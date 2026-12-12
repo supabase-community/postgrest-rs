@@ -129,3 +129,45 @@ async fn returning_minimal_or_headers_only_has_no_body() -> Result<(), Box<dyn s
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn max_affected_rolls_back_a_larger_change() -> Result<(), PostgrestError> {
+    if postgrest_major().await < 13 {
+        return Ok(());
+    }
+    let client = Postgrest::new(REST_URL);
+    let prefix = "max-affected-";
+    delete_users(prefix).await?;
+    let _: Vec<User> = client
+        .from("users")
+        .insert(&json!([
+            {"username": format!("{prefix}1"), "status": "OFFLINE"},
+            {"username": format!("{prefix}2"), "status": "OFFLINE"},
+        ]))
+        .execute()
+        .await?;
+
+    let too_many = client
+        .from("users")
+        .like("username", format!("{prefix}%"))
+        .update(&json!({"status": "ONLINE"}))
+        .max_affected(1)
+        .execute::<Vec<User>>()
+        .await;
+    let enough: Vec<User> = client
+        .from("users")
+        .like("username", format!("{prefix}%"))
+        .delete()
+        .max_affected(2)
+        .execute()
+        .await?;
+    delete_users(prefix).await?;
+
+    assert_eq!(
+        common::api_error(too_many).code.as_deref(),
+        Some("PGRST124")
+    );
+    let statuses: Vec<_> = enough.iter().map(|user| user.status.as_deref()).collect();
+    assert_eq!(statuses, [Some("OFFLINE"), Some("OFFLINE")]);
+    Ok(())
+}

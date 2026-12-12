@@ -108,12 +108,16 @@ struct Prefer {
     ignore_duplicates: bool,
     missing: Option<&'static str>,
     count: Option<&'static str>,
+    /// Set by `max_affected`; sent with `handling=strict`.
+    max_affected: Option<u64>,
 }
 
 impl Prefer {
     /// The header value. A read sends only the count part.
     fn header_value(&self, is_read: bool) -> Option<HeaderValue> {
-        let write = |part: Option<&'static str>| if is_read { None } else { part };
+        fn write(is_read: bool, part: Option<&str>) -> Option<&str> {
+            if is_read { None } else { part }
+        }
         let resolution = self.resolution.map(|r| {
             if self.ignore_duplicates {
                 "ignore-duplicates"
@@ -121,11 +125,17 @@ impl Prefer {
                 r
             }
         });
+        let max_affected = self.max_affected.map(|n| n.to_string());
         let parts = [
-            ("return", write(self.return_)),
-            ("resolution", write(resolution)),
-            ("missing", write(self.missing)),
+            ("return", write(is_read, self.return_)),
+            ("resolution", write(is_read, resolution)),
+            ("missing", write(is_read, self.missing)),
             ("count", self.count),
+            (
+                "handling",
+                write(is_read, max_affected.as_ref().map(|_| "strict")),
+            ),
+            ("max-affected", write(is_read, max_affected.as_deref())),
         ];
         let mut value = String::new();
         for (key, part) in parts {
@@ -1104,6 +1114,28 @@ impl Builder {
         self
     }
 
+    /// Makes an update or delete fail, and change nothing, if it would
+    /// change more than `count` rows (`Prefer: handling=strict,
+    /// max-affected=count`). The error is [`PostgrestError::Api`] with code
+    /// `PGRST124`. PostgREST 13 or later; earlier versions ignore it.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client
+    ///     .from("users")
+    ///     .eq("username", "supabot")
+    ///     .delete()
+    ///     .max_affected(1);
+    /// ```
+    pub fn max_affected(mut self, count: u64) -> Self {
+        self.prefer.max_affected = Some(count);
+        self
+    }
+
     /// Sets what an insert, upsert, update or delete returns. The default is
     /// the written rows. With [`Returning::Minimal`], read the result with
     /// `execute::<()>()`.
@@ -1905,6 +1937,16 @@ mod tests {
             sent_prefer(upsert(options(table_builder()))).unwrap(),
             expected
         );
+    }
+
+    #[test]
+    fn max_affected_sends_strict_handling_on_writes_only() {
+        let delete = table_builder().max_affected(3).delete();
+        assert_eq!(
+            sent_prefer(delete).unwrap(),
+            "return=representation,handling=strict,max-affected=3"
+        );
+        assert_eq!(sent_prefer(table_builder().max_affected(3)), None);
     }
 
     #[test]
