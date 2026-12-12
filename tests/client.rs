@@ -261,7 +261,7 @@ async fn insert_with_count_keeps_representation() -> Result<(), Box<dyn Error>> 
         .execute_raw()
         .await?;
     assert_eq!(resp.status(), 201);
-    assert_eq!(resp.header("content-range").unwrap(), "*/1");
+    assert_eq!(resp.count(), Some(1));
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body[0]["message"], "counted");
@@ -280,7 +280,7 @@ async fn select_with_count_returns_all_rows() -> Result<(), Box<dyn Error>> {
         .execute_raw()
         .await?;
     assert_eq!(resp.status(), 200);
-    assert_eq!(resp.header("content-range").unwrap(), "0-1/2");
+    assert_eq!(resp.count(), Some(2));
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body.as_array().map(Vec::len), Some(2));
@@ -300,7 +300,7 @@ async fn select_with_limit_and_count() -> Result<(), Box<dyn Error>> {
         .execute_raw()
         .await?;
     assert!(resp.is_success(), "status {}", resp.status());
-    assert_eq!(resp.header("content-range").unwrap(), "0-0/2");
+    assert_eq!(resp.count(), Some(2));
     let body = serde_json::from_str::<Value>(&resp.text().await?)?;
 
     assert_eq!(body.as_array().map(Vec::len), Some(1));
@@ -319,7 +319,7 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
         .execute_raw()
         .await?;
     assert_eq!(update.status(), 200, "update");
-    assert_eq!(update.header("content-range").unwrap(), "*/0");
+    assert_eq!(update.count(), Some(0));
 
     let delete = client
         .from("messages")
@@ -329,7 +329,7 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
         .execute_raw()
         .await?;
     assert_eq!(delete.status(), 200, "delete");
-    assert_eq!(delete.header("content-range").unwrap(), "*/0");
+    assert_eq!(delete.count(), Some(0));
 
     Ok(())
 }
@@ -459,5 +459,35 @@ async fn referenced_options_apply_to_the_embedded_rows() -> Result<(), Box<dyn E
         ])
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn head_with_count_returns_only_the_count() -> Result<(), Box<dyn Error>> {
+    let ((), total) = Postgrest::new(REST_URL)
+        .from("channels")
+        .select("*")
+        .exact_count()
+        .head()
+        .execute_with_count()
+        .await?;
+
+    assert_eq!(total, Some(2));
+    Ok(())
+}
+
+#[tokio::test]
+async fn execute_with_count_returns_rows_and_total() -> Result<(), Box<dyn Error>> {
+    let (rows, total): (Vec<Value>, _) = Postgrest::new(REST_URL)
+        .from("channels")
+        .select("id")
+        .order("id", OrderOptions::default())
+        .limit(1)
+        .exact_count()
+        .execute_with_count()
+        .await?;
+
+    assert_eq!(rows, [json!({"id": 1})]);
+    assert_eq!(total, Some(2));
     Ok(())
 }

@@ -570,3 +570,69 @@ async fn execute_sends_the_request_and_parses_the_response() {
     assert_eq!(request.method.as_str(), "GET");
     assert_query(&request, &[("select", "name")]);
 }
+
+#[tokio::test]
+async fn count_reads_the_total_of_content_range() {
+    let cases = [
+        (Some("0-24/3573"), Some(3573)),
+        (Some("*/0"), Some(0)),
+        (Some("0-24/*"), None),
+        (None, None),
+    ];
+    for (content_range, expected) in cases {
+        let mut response = ResponseTemplate::new(200);
+        if let Some(value) = content_range {
+            response = response.insert_header("Content-Range", value);
+        }
+        let server = server_responding(response).await;
+        let resp = Postgrest::new(server.uri())
+            .from("users")
+            .send()
+            .await
+            .expect("request is sent");
+        assert_eq!(resp.count(), expected, "{content_range:?}");
+    }
+}
+
+#[tokio::test]
+async fn head_sends_a_head_request() {
+    let request = sent(|client| client.from("users").select("*").exact_count().head()).await;
+    assert_eq!(request.method.as_str(), "HEAD");
+    assert_eq!(header(&request, "prefer"), Some("count=exact"));
+}
+
+#[tokio::test]
+async fn head_leaves_a_write_as_it_is() {
+    let request = sent(|client| client.from("users").head().delete()).await;
+    assert_eq!(request.method.as_str(), "DELETE");
+    let request = sent(|client| client.from("users").delete().head()).await;
+    assert_eq!(request.method.as_str(), "DELETE");
+}
+
+#[tokio::test]
+async fn execute_with_count_returns_the_rows_and_the_total() {
+    let response = ResponseTemplate::new(200)
+        .insert_header("Content-Range", "0-0/5")
+        .set_body_string(r#"[{"id": 1}]"#);
+    let server = server_responding(response).await;
+    let client = Postgrest::new(server.uri());
+
+    let (rows, total): (Vec<serde_json::Value>, _) = client
+        .from("users")
+        .exact_count()
+        .execute_with_count()
+        .await
+        .expect("rows");
+    assert_eq!(rows, [serde_json::json!({"id": 1})]);
+    assert_eq!(total, Some(5));
+
+    let (row, total): (Option<serde_json::Value>, _) = client
+        .from("users")
+        .exact_count()
+        .maybe_single()
+        .execute_with_count()
+        .await
+        .expect("one row");
+    assert_eq!(row, Some(serde_json::json!({"id": 1})));
+    assert_eq!(total, Some(5));
+}

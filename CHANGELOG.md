@@ -106,6 +106,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `returning(Returning::Minimal | HeadersOnly)` for writes that need no
   body. An insert, upsert, update or delete still returns the written rows
   by default.
+- `head()` sends a read as a `HEAD` request. `execute_with_count()` and
+  `Response::count()` read the total of `Content-Range`, so
+  `exact_count().head().execute_with_count::<()>()` gets a count without rows
+  ([#94](https://github.com/supabase-community/postgrest-rs/issues/94)).
 - `referenced_range(table, low, high)` pages the rows of an embedded table
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)).
 
