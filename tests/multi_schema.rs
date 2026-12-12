@@ -69,13 +69,7 @@ async fn write_other_schema() -> Result<(), Box<dyn Error>> {
 async fn read_nonexisting_schema() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL).schema("private");
     let resp = client.from("channels").select("*").execute().await?;
-    assert_eq!(resp.status().as_u16(), 406);
-    let body = json::parse(&resp.text().await?)?;
-
-    // The message changed across PostgREST versions; the code did not.
-    assert_eq!(body["code"], "PGRST106");
-
-    Ok(())
+    assert_unknown_schema(resp).await
 }
 
 #[tokio::test]
@@ -87,13 +81,7 @@ async fn write_nonexisting_schema() -> Result<(), Box<dyn Error>> {
         .eq("slug", "random")
         .execute()
         .await?;
-    assert_eq!(resp.status().as_u16(), 406);
-    let body = json::parse(&resp.text().await?)?;
-
-    // The message changed across PostgREST versions; the code did not.
-    assert_eq!(body["code"], "PGRST106");
-
-    Ok(())
+    assert_unknown_schema(resp).await
 }
 
 #[tokio::test]
@@ -136,11 +124,14 @@ async fn nonexisting_schema_for_rpc() -> Result<(), Box<dyn Error>> {
         .rpc("get_status", "{\"name_param\": \"leroyjenkins\"}")
         .execute()
         .await?;
+    assert_unknown_schema(resp).await
+}
+
+/// Checks the error for a schema that PostgREST does not expose. The message
+/// changed across PostgREST versions; the status and the code did not.
+async fn assert_unknown_schema(resp: reqwest::Response) -> Result<(), Box<dyn Error>> {
     assert_eq!(resp.status().as_u16(), 406);
     let body = json::parse(&resp.text().await?)?;
-
-    // The message changed across PostgREST versions; the code did not.
     assert_eq!(body["code"], "PGRST106");
-
     Ok(())
 }

@@ -1,4 +1,4 @@
-# Override the images to test other versions, for example:
+# Set POSTGREST_VERSION to test another PostgREST version, for example:
 #   POSTGREST_VERSION=v12.2.12 docker compose -f tests/db/docker-compose.yml up -d
 services:
   rest:
@@ -13,7 +13,7 @@ services:
     depends_on:
       - db
   db:
-    image: supabase/postgres:${POSTGRES_VERSION:-17.6.1.136}
+    image: supabase/postgres:17.6.1.136
     ports:
       - "5432:5432"
     volumes:

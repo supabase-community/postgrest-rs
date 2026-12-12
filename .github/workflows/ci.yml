@@ -53,10 +53,15 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          # The three jobs build the same thing; let one of them save it.
+          save-if: ${{ matrix.postgrest == 'v14.18' }}
 
       - name: Build
-        run: cargo build --all-targets --all-features
+        run: cargo test --all-features --no-run
 
+      # The PostgREST image has no shell for a compose healthcheck. A query
+      # also proves that the schema is loaded.
       - name: Wait for PostgREST
         run: timeout 120 sh -c 'until curl -sf http://localhost:3000/users > /dev/null; do sleep 2; done'
 
