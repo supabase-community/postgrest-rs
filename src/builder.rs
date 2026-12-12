@@ -1334,8 +1334,11 @@ impl Builder {
     /// served by a read replica. Filters, [`Builder::head`] and the counts
     /// apply to its result as to a table read. Has no effect on a table.
     ///
-    /// Each param is sent as text: an array as `{a,b}`, an object as JSON.
-    /// A `null` param is left out, so the function's default applies.
+    /// The params must be a JSON object. Each param is sent as text: an
+    /// array as a PostgreSQL array literal such as `{"a","b"}`, an object as
+    /// JSON. A `null` param is left out, so the function's default applies;
+    /// executing a `GET` RPC whose params are not an object returns
+    /// [`PostgrestError::Serialize`](crate::PostgrestError::Serialize).
     ///
     /// # Example
     ///
@@ -1566,32 +1569,41 @@ fn params_of(body: &str) -> Result<Vec<(String, String)>, PostgrestError> {
     }
     let params: serde_json::Map<String, Value> =
         serde_json::from_str(body).map_err(|error| PostgrestError::Serialize(Arc::new(error)))?;
-    let text = |value: Value| match value {
-        Value::String(text) => text,
-        other => other.to_string(),
-    };
     Ok(params
         .into_iter()
         .filter(|(_, value)| !value.is_null())
         .map(|(name, value)| {
             let value = match value {
-                // A PostgreSQL array literal, with each item quoted.
+                Value::String(text) => text,
                 Value::Array(items) => {
-                    let mut array = String::from("{");
-                    for (i, item) in items.into_iter().enumerate() {
-                        if i > 0 {
-                            array.push(',');
-                        }
-                        push_quoted(&mut array, &text(item));
-                    }
-                    array.push('}');
+                    let mut array = String::new();
+                    push_array(&mut array, items);
                     array
                 }
-                other => text(other),
+                other => other.to_string(),
             };
             (name, value)
         })
         .collect())
+}
+
+/// Writes `items` as a PostgreSQL array literal: inner arrays nest, `null`
+/// is `NULL` and any other item is quoted.
+fn push_array(out: &mut String, items: Vec<serde_json::Value>) {
+    use serde_json::Value;
+    out.push('{');
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match item {
+            Value::Null => out.push_str("NULL"),
+            Value::Array(items) => push_array(out, items),
+            Value::String(text) => push_quoted(out, &text),
+            other => push_quoted(out, &other.to_string()),
+        }
+    }
+    out.push('}');
 }
 
 /// JSON `null` as `T`.

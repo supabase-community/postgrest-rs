@@ -668,6 +668,7 @@ async fn rpc_get_sends_the_params_in_the_query() {
                     "name": "a,b",
                     "limit_to": 3,
                     "unset": null,
+                    "grid": [[1, null], [3, 4]],
                 }),
             )
             .get()
@@ -681,6 +682,7 @@ async fn rpc_get_sends_the_params_in_the_query() {
         &request,
         &[
             ("username", "eq.supabot"),
+            ("grid", r#"{{"1",NULL},{"3","4"}}"#),
             ("limit_to", "3"),
             ("name", "a,b"),
             ("statuses", r#"{"ONLINE","a,b"}"#),
