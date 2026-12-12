@@ -407,16 +407,14 @@ impl Builder {
     }
 
     fn count(mut self, method: &'static str) -> Self {
-        self.headers
-            .insert("Range-Unit", HeaderValue::from_static("items"));
-        // Value is irrelevant, we just want the size
-        self.headers
-            .insert("Range", HeaderValue::from_static("0-0"));
         self.prefer.count = Some(method);
         self
     }
 
     /// Retrieves the (accurate) total size of the result.
+    ///
+    /// The rows are still returned. The total is in the `Content-Range`
+    /// response header, for example `0-24/3573`.
     ///
     /// # Example
     ///
@@ -978,6 +976,32 @@ mod tests {
                 "return=representation"
             );
         }
+    }
+
+    #[test]
+    fn count_sends_no_range_header() {
+        type Step = fn(Builder) -> Builder;
+        let counts: [Step; 3] = [
+            Builder::exact_count,
+            Builder::planned_count,
+            Builder::estimated_count,
+        ];
+        for count in counts {
+            let request = count(table_builder()).build().build().unwrap();
+            assert!(request.headers().get("Range").is_none());
+            assert!(request.headers().get("Range-Unit").is_none());
+        }
+    }
+
+    #[test]
+    fn count_keeps_limit_range() {
+        let request = table_builder()
+            .limit(5)
+            .exact_count()
+            .build()
+            .build()
+            .unwrap();
+        assert_eq!(request.headers()["Range"], "0-4");
     }
 
     #[test]
