@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{borrow::Cow, fmt, sync::Arc};
 
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -116,10 +116,10 @@ impl Prefer {
 
 /// The query param `key` for the main table, or `table.key` for a
 /// referenced (embedded) table.
-fn param_key(table: Option<&str>, key: &str) -> String {
+fn param_key<'a>(table: Option<&str>, key: &'a str) -> Cow<'a, str> {
     match table {
-        Some(table) => format!("{}.{}", table, key),
-        None => key.to_owned(),
+        Some(table) => Cow::Owned(format!("{}.{}", table, key)),
+        None => Cow::Borrowed(key),
     }
 }
 
@@ -493,7 +493,7 @@ impl Builder {
                 existing.push(',');
                 existing.push_str(&term);
             }
-            None => self.queries.push((key, term)),
+            None => self.queries.push((key.into_owned(), term)),
         }
     }
 
@@ -506,11 +506,11 @@ impl Builder {
     }
 
     /// Sets the `key` query param, replacing any earlier value.
-    fn set_query(&mut self, key: String, value: impl ToString) {
+    fn set_query(&mut self, key: &str, value: impl ToString) {
         let value = value.to_string();
-        match self.query_mut(&key) {
+        match self.query_mut(key) {
             Some(existing) => *existing = value,
-            None => self.queries.push((key, value)),
+            None => self.queries.push((key.to_owned(), value)),
         }
     }
 
@@ -529,7 +529,7 @@ impl Builder {
     ///     .limit(20);
     /// ```
     pub fn limit(mut self, count: usize) -> Self {
-        self.set_query(param_key(None, "limit"), count);
+        self.set_query("limit", count);
         self
     }
 
@@ -551,7 +551,7 @@ impl Builder {
     where
         T: AsRef<str>,
     {
-        self.set_query(param_key(Some(table.as_ref()), "limit"), count);
+        self.set_query(&param_key(Some(table.as_ref()), "limit"), count);
         self
     }
 
@@ -606,8 +606,8 @@ impl Builder {
         } else {
             (high - low).saturating_add(1)
         };
-        self.set_query(param_key(table, "offset"), low);
-        self.set_query(param_key(table, "limit"), count);
+        self.set_query(&param_key(table, "offset"), low);
+        self.set_query(&param_key(table, "limit"), count);
     }
 
     fn count(mut self, method: &'static str) -> Self {
