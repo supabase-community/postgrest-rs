@@ -5,7 +5,7 @@ use std::fmt;
 use reqwest::StatusCode;
 use serde::Deserialize;
 
-/// An error from [`Builder::execute`].
+/// An error from [`Builder::execute`](crate::Builder::execute).
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum PostgrestError {
