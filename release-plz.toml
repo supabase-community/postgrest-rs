@@ -14,6 +14,8 @@ release_always = false
 body = """
 ## [{{ version }}]{%- if release_link -%}({{ release_link }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
 """
+# Keep the blank lines around the heading.
+trim = false
 
 # Keep only the commits users care about. The rest (ci, test, refactor, ...)
 # stays out of CHANGELOG.md. Breaking commits are always kept.
