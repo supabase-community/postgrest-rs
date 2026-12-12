@@ -260,6 +260,7 @@ async fn insert_with_count_keeps_representation() -> Result<(), Box<dyn Error>> 
         .execute()
         .await?;
     assert_eq!(resp.status().as_u16(), 201);
+    assert_eq!(resp.headers()["content-range"], "*/1");
     let body = json::parse(&resp.text().await?)?;
 
     assert_eq!(body[0]["message"], "counted");

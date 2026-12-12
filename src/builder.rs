@@ -606,6 +606,7 @@ impl Builder {
     {
         self.method = Method::POST;
         self.prefer.return_ = Some("representation");
+        self.prefer.resolution = None;
         self.body = Some(body.into());
         self
     }
@@ -690,6 +691,7 @@ impl Builder {
     {
         self.method = Method::PATCH;
         self.prefer.return_ = Some("representation");
+        self.prefer.resolution = None;
         self.body = Some(body.into());
         self
     }
@@ -710,6 +712,7 @@ impl Builder {
     pub fn delete(mut self) -> Self {
         self.method = Method::DELETE;
         self.prefer.return_ = Some("representation");
+        self.prefer.resolution = None;
         self
     }
 
@@ -962,6 +965,18 @@ mod tests {
                 assert_eq!(write_then_count.as_deref(), Some(&*expected));
                 assert_eq!(count_then_write.as_deref(), Some(&*expected));
             }
+        }
+    }
+
+    #[test]
+    fn later_write_clears_upsert_resolution() {
+        type Step = fn(Builder) -> Builder;
+        let writes: [Step; 3] = [|b| b.insert("{}"), |b| b.update("{}"), Builder::delete];
+        for write in writes {
+            assert_eq!(
+                sent_prefer(write(table_builder().upsert("{}"))).unwrap(),
+                "return=representation"
+            );
         }
     }
 
