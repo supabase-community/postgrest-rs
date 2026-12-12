@@ -72,7 +72,9 @@
 //! Check out the [README][readme] for more info.
 //!
 //! [postgrest]: https://postgrest.org
-//! [readme]: https://github.com/supabase/postgrest-rs
+//! [readme]: https://github.com/supabase-community/postgrest-rs
+
+#![warn(missing_docs)]
 
 mod builder;
 mod filter;
@@ -85,6 +87,11 @@ use reqwest::Client;
 #[cfg(feature = "serde")]
 pub use serde_support::{ApiError, PostgrestError};
 
+/// A PostgREST client: the base URL, the schema and the headers sent with
+/// every request. [`Postgrest::from`] and [`Postgrest::rpc`] start a
+/// [`Builder`] for one request.
+///
+/// Cloning is cheap: the HTTP client inside is shared.
 #[derive(Clone, Debug)]
 pub struct Postgrest {
     url: String,

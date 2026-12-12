@@ -1,6 +1,6 @@
 use postgrest::Postgrest;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::error::Error;
 
 const REST_URL: &str = "http://localhost:3000";

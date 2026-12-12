@@ -1,6 +1,6 @@
 use postgrest::Postgrest;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::error::Error;
 
 const REST_URL: &str = "http://localhost:3000";
@@ -206,9 +206,11 @@ async fn csv_response() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     assert!(resp.status().is_success());
-    assert!(resp.headers()["content-type"]
-        .to_str()?
-        .starts_with("text/csv"));
+    assert!(
+        resp.headers()["content-type"]
+            .to_str()?
+            .starts_with("text/csv")
+    );
     let body = resp.text().await?;
     assert_eq!(body.trim(), "username\nkiwicopple");
 
