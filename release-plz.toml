@@ -9,9 +9,10 @@ release_always = false
 # 2.0.0 only: CHANGELOG.md already has hand-written notes under
 # `## [Unreleased]`, because the commits since 1.6.0 do not mark their breaking
 # changes. This body adds just the version heading above them, so the notes
-# become the 2.0.0 entry and the GitHub release body. After 2.0.0 (#98), delete
-# `body` and `trim` to go back to the default: one line per commit, grouped as
-# below.
+# become the 2.0.0 entry and the GitHub release body. Right after 2.0.0 (#98),
+# delete `body` and `trim` to go back to the default (one line per commit,
+# grouped as below): left in place, a 2.0.1 would get a release with no notes.
+# Also point the `[Unreleased]` link at the end of CHANGELOG.md to v2.0.0...HEAD.
 body = """
 ## [{{ version }}]{%- if release_link -%}({{ release_link }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
 """
