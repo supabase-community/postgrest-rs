@@ -229,3 +229,23 @@ async fn explain_plan() -> Result<(), Box<dyn Error>> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn chained_order_with_options() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let resp = client
+        .from("messages")
+        .select("id")
+        .eq("username", "supabot")
+        .order_with_options("username", None::<&str>, true, false)
+        .order_with_options("id", None::<&str>, false, false)
+        .execute()
+        .await?;
+    assert!(resp.status().is_success(), "status {}", resp.status());
+    let body = json::parse(&resp.text().await?)?;
+
+    assert_eq!(body[0]["id"], 2);
+    assert_eq!(body[1]["id"], 1);
+
+    Ok(())
+}
