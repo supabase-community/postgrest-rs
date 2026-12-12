@@ -332,3 +332,39 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn limit_zero_returns_no_rows() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let resp = client
+        .from("channels")
+        .select("slug")
+        .limit(0)
+        .execute()
+        .await?;
+    assert_eq!(resp.status().as_u16(), 200);
+    let body = json::parse(&resp.text().await?)?;
+
+    assert!(body.is_empty());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn range_returns_rows_in_range() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let resp = client
+        .from("channels")
+        .select("slug")
+        .order("id")
+        .range(1, 1)
+        .execute()
+        .await?;
+    assert_eq!(resp.status().as_u16(), 200);
+    let body = json::parse(&resp.text().await?)?;
+
+    assert_eq!(body.len(), 1);
+    assert_eq!(body[0]["slug"], "random");
+
+    Ok(())
+}
