@@ -4,7 +4,9 @@
 # Publish only when a release PR is merged, not on every push that has an
 # unpublished version.
 release_always = false
-pr_labels = ["release"]
+# CHANGELOG.md has a hand-written entry for 2.0.0: the commits since 1.6.0 do
+# not mark their breaking changes. Turn this on after 2.0.0 (#98).
+changelog_update = false
 
 [changelog]
 # Keep only the commits users care about. The rest (ci, test, refactor, ...)

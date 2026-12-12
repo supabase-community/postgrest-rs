@@ -1,27 +1,24 @@
 name: Release-plz
 
-# On each push to the default branch:
-# - `release-pr` opens or updates a release PR with the next version and the
-#   CHANGELOG.md entry, from conventional commits and cargo-semver-checks.
-# - `release` publishes to crates.io, tags `vX.Y.Z` and makes a GitHub release
-#   when a release PR is merged (`release_always = false` in release-plz.toml).
+# Keeps a release PR open with the next version, and publishes to crates.io
+# when that PR is merged (see release-plz.toml).
 #
-# Publishing uses the `CARGO_REGISTRY_TOKEN` secret, or crates.io trusted
-# publishing for this workflow when the secret is not set.
-#
-# PRs opened with the default GITHUB_TOKEN do not start CI. Set a
-# `RELEASE_PLZ_TOKEN` secret (a GitHub App or fine-grained token with
-# contents and pull-requests write) to get CI on release PRs.
+# Secrets: CARGO_REGISTRY_TOKEN to publish (without it, crates.io trusted
+# publishing is used). Optional RELEASE_PLZ_TOKEN (GitHub App or fine-grained
+# token with contents and pull-requests write): PRs opened with the default
+# GITHUB_TOKEN do not start CI.
 
 on:
   push:
+    # Only the default branch runs the jobs (see `if:`), before and after the
+    # rename of master to main (#79).
     branches: [main, master]
 
 jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
-    if: github.repository_owner == 'supabase-community'
+    if: github.repository_owner == 'supabase-community' && github.ref_name == github.event.repository.default_branch
     permissions:
       contents: write
       id-token: write
@@ -44,13 +41,12 @@ jobs:
   release-pr:
     name: Release PR
     runs-on: ubuntu-latest
-    if: github.repository_owner == 'supabase-community'
+    if: github.repository_owner == 'supabase-community' && github.ref_name == github.event.repository.default_branch
     permissions:
       contents: write
       pull-requests: write
     concurrency:
       group: release-plz-${{ github.ref }}
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,4 +61,3 @@ jobs:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
