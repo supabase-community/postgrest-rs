@@ -115,11 +115,11 @@ impl Prefer {
 }
 
 /// The query param `key` for the main table, or `table.key` for a
-/// referenced (embedded) table.
+/// referenced (embedded) table. An empty `table` means the main table.
 fn param_key<'a>(table: Option<&str>, key: &'a str) -> Cow<'a, str> {
     match table {
-        Some(table) => Cow::Owned(format!("{}.{}", table, key)),
-        None => Cow::Borrowed(key),
+        Some(table) if !table.is_empty() => Cow::Owned(format!("{}.{}", table, key)),
+        _ => Cow::Borrowed(key),
     }
 }
 
@@ -438,7 +438,9 @@ impl Builder {
     /// Orders the result by `column`, ascending by default. Chain calls to
     /// order by more columns: the first call is the main order.
     ///
-    /// `column` can be a JSON path, such as `data->age`.
+    /// `column` is one column name, without `.asc` or other modifiers, or a
+    /// JSON path such as `data->age`. Put a name that has `,`, `.`, `:` or
+    /// spaces in double quotes: `"\"my,column\""`.
     ///
     /// # Example
     ///
@@ -580,6 +582,9 @@ impl Builder {
 
     /// Limits the rows of the referenced (embedded) `table` to the rows from
     /// `low` to `high`, like [`Builder::range`] for the main table.
+    ///
+    /// If `high` is below `low`, each embedded list is empty: PostgREST
+    /// does not reject the request as it does for the main table.
     ///
     /// # Example
     ///
@@ -1339,6 +1344,15 @@ mod tests {
             .limit(3);
         assert_eq!(query_values(&builder, "cities.limit"), ["5"]);
         assert_eq!(query_values(&builder, "limit"), ["3"]);
+    }
+
+    #[test]
+    fn empty_referenced_table_means_the_main_table() {
+        let builder = table_builder()
+            .referenced_order("", "id", OrderOptions::default())
+            .referenced_limit("", 5);
+        assert_eq!(query_values(&builder, "order"), ["id.asc"]);
+        assert_eq!(query_values(&builder, "limit"), ["5"]);
     }
 
     #[test]
