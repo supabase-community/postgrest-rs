@@ -691,7 +691,11 @@ impl Builder {
 
     /// Sends a read as a `HEAD` request: the response has the headers of
     /// the read, such as the count of [`Builder::exact_count`], but no rows.
-    /// An insert, upsert, update or delete is sent as it is.
+    /// An insert, upsert, update, delete or `POST` RPC is sent as it is.
+    ///
+    /// The empty body reads as JSON `null`, so execute it as `()`, as in
+    /// `execute_with_count::<()>()`: a `Vec<T>` fails to deserialize, and an
+    /// `Option<T>` is always `None`.
     ///
     /// An error response has no body either, so its [`PostgrestError::Api`]
     /// has the status but no PostgREST code or message.
@@ -1377,6 +1381,9 @@ impl Builder {
     /// Like [`Builder::execute`], and also returns the total number of rows
     /// of [`Builder::exact_count`], [`Builder::planned_count`] or
     /// [`Builder::estimated_count`] (see [`Response::count`]).
+    ///
+    /// The total is `None` without a count, and for a
+    /// [`Builder::maybe_single`] write that matched no row.
     ///
     /// # Example
     ///
