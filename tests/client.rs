@@ -249,3 +249,86 @@ async fn chained_order_with_options() -> Result<(), Box<dyn Error>> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn insert_with_count_keeps_representation() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let resp = client
+        .from("messages")
+        .insert(r#"[{"message": "counted", "channel_id": 1, "username": "kiwicopple"}]"#)
+        .exact_count()
+        .execute()
+        .await?;
+    assert_eq!(resp.status().as_u16(), 201);
+    assert_eq!(resp.headers()["content-range"], "*/1");
+    let body = json::parse(&resp.text().await?)?;
+
+    assert_eq!(body[0]["message"], "counted");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn select_with_count_returns_all_rows() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let resp = client
+        .from("channels")
+        .select("slug")
+        .order("id")
+        .exact_count()
+        .execute()
+        .await?;
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.headers()["content-range"], "0-1/2");
+    let body = json::parse(&resp.text().await?)?;
+
+    assert_eq!(body.len(), 2);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn select_with_limit_and_count() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let resp = client
+        .from("channels")
+        .select("slug")
+        .order("id")
+        .limit(1)
+        .exact_count()
+        .execute()
+        .await?;
+    assert!(resp.status().is_success(), "status {}", resp.status());
+    assert_eq!(resp.headers()["content-range"], "0-0/2");
+    let body = json::parse(&resp.text().await?)?;
+
+    assert_eq!(body.len(), 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let update = client
+        .from("messages")
+        .eq("message", "no such message")
+        .update(r#"{"message": "still none"}"#)
+        .exact_count()
+        .execute()
+        .await?;
+    assert_eq!(update.status().as_u16(), 200, "update");
+    assert_eq!(update.headers()["content-range"], "*/0");
+
+    let delete = client
+        .from("messages")
+        .eq("message", "no such message")
+        .delete()
+        .exact_count()
+        .execute()
+        .await?;
+    assert_eq!(delete.status().as_u16(), 200, "delete");
+    assert_eq!(delete.headers()["content-range"], "*/0");
+
+    Ok(())
+}

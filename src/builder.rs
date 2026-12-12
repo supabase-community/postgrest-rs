@@ -13,11 +13,44 @@ pub struct Builder {
     // Need this to allow access from `filter.rs`
     pub(crate) queries: Vec<(String, String)>,
     headers: HeaderMap,
+    prefer: Prefer,
     body: Option<String>,
     is_rpc: bool,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
+}
+
+/// Parts of the `Prefer` header. Methods set them independently, and
+/// `build()` joins them into one header.
+#[derive(Clone, Debug, Default)]
+struct Prefer {
+    return_: Option<&'static str>,
+    resolution: Option<&'static str>,
+    count: Option<&'static str>,
+}
+
+impl Prefer {
+    fn header_value(&self) -> Option<HeaderValue> {
+        let parts = [
+            ("return", self.return_),
+            ("resolution", self.resolution),
+            ("count", self.count),
+        ];
+        let mut value = String::new();
+        for (key, part) in parts {
+            if let Some(part) = part {
+                if !value.is_empty() {
+                    value.push(',');
+                }
+                value.push_str(key);
+                value.push('=');
+                value.push_str(part);
+            }
+        }
+        (!value.is_empty())
+            .then(|| HeaderValue::from_str(&value).expect("Prefer parts are ASCII constants"))
+    }
 }
 
 /// Output format of an execution plan. See [`Builder::explain_with_options`].
@@ -101,6 +134,7 @@ impl Builder {
             schema,
             queries: Vec::new(),
             headers,
+            prefer: Prefer::default(),
             body: None,
             is_rpc: false,
             client,
@@ -372,20 +406,15 @@ impl Builder {
         self
     }
 
-    fn count(mut self, method: &str) -> Self {
-        self.headers
-            .insert("Range-Unit", HeaderValue::from_static("items"));
-        // Value is irrelevant, we just want the size
-        self.headers
-            .insert("Range", HeaderValue::from_static("0-0"));
-        self.headers.insert(
-            "Prefer",
-            HeaderValue::from_str(&format!("count={}", method)).unwrap(),
-        );
+    fn count(mut self, method: &'static str) -> Self {
+        self.prefer.count = Some(method);
         self
     }
 
     /// Retrieves the (accurate) total size of the result.
+    ///
+    /// The rows are still returned. The total is in the `Content-Range`
+    /// response header, for example `0-24/3573`.
     ///
     /// # Example
     ///
@@ -574,8 +603,8 @@ impl Builder {
         T: Into<String>,
     {
         self.method = Method::POST;
-        self.headers
-            .insert("Prefer", HeaderValue::from_static("return=representation"));
+        self.prefer.return_ = Some("representation");
+        self.prefer.resolution = None;
         self.body = Some(body.into());
         self
     }
@@ -603,10 +632,8 @@ impl Builder {
         T: Into<String>,
     {
         self.method = Method::POST;
-        self.headers.insert(
-            "Prefer",
-            HeaderValue::from_static("return=representation,resolution=merge-duplicates"),
-        );
+        self.prefer.return_ = Some("representation");
+        self.prefer.resolution = Some("merge-duplicates");
         self.body = Some(body.into());
         self
     }
@@ -661,8 +688,8 @@ impl Builder {
         T: Into<String>,
     {
         self.method = Method::PATCH;
-        self.headers
-            .insert("Prefer", HeaderValue::from_static("return=representation"));
+        self.prefer.return_ = Some("representation");
+        self.prefer.resolution = None;
         self.body = Some(body.into());
         self
     }
@@ -682,8 +709,8 @@ impl Builder {
     /// ```
     pub fn delete(mut self) -> Self {
         self.method = Method::DELETE;
-        self.headers
-            .insert("Prefer", HeaderValue::from_static("return=representation"));
+        self.prefer.return_ = Some("representation");
+        self.prefer.resolution = None;
         self
     }
 
@@ -708,6 +735,9 @@ impl Builder {
             };
             self.headers
                 .insert(key, HeaderValue::from_str(&schema).unwrap());
+        }
+        if let Some(prefer) = self.prefer.header_value() {
+            self.headers.insert("Prefer", prefer);
         }
         match self.method {
             Method::GET | Method::HEAD => {}
@@ -881,13 +911,104 @@ mod tests {
         );
     }
 
+    /// The `Prefer` header of the request that `builder` sends.
+    fn sent_prefer(builder: Builder) -> Option<String> {
+        let request = builder.build().build().unwrap();
+        request
+            .headers()
+            .get("Prefer")
+            .map(|v| v.to_str().unwrap().to_owned())
+    }
+
+    fn table_builder() -> Builder {
+        Builder::new(TABLE_URL, None, HeaderMap::new(), Client::new())
+    }
+
     #[test]
     fn upsert_assert_prefer_header() {
-        let client = Client::new();
-        let builder = Builder::new(TABLE_URL, None, HeaderMap::new(), client).upsert("ignored");
         assert_eq!(
-            builder.headers.get("Prefer").unwrap(),
-            HeaderValue::from_static("return=representation,resolution=merge-duplicates")
+            sent_prefer(table_builder().upsert("ignored")).unwrap(),
+            "return=representation,resolution=merge-duplicates"
+        );
+    }
+
+    #[test]
+    fn select_sends_no_prefer_header() {
+        assert_eq!(sent_prefer(table_builder().select("*")), None);
+    }
+
+    #[test]
+    fn count_keeps_write_prefer_parts_in_any_order() {
+        type Step = fn(Builder) -> Builder;
+        let writes: [(Step, &str); 4] = [
+            (|b| b.insert("{}"), "return=representation"),
+            (
+                |b| b.upsert("{}"),
+                "return=representation,resolution=merge-duplicates",
+            ),
+            (|b| b.update("{}"), "return=representation"),
+            (Builder::delete, "return=representation"),
+        ];
+        let counts: [(Step, &str); 3] = [
+            (Builder::exact_count, "count=exact"),
+            (Builder::planned_count, "count=planned"),
+            (Builder::estimated_count, "count=estimated"),
+        ];
+
+        for (write, write_parts) in writes {
+            for (count, count_part) in counts {
+                let expected = format!("{write_parts},{count_part}");
+                let write_then_count = sent_prefer(count(write(table_builder())));
+                let count_then_write = sent_prefer(write(count(table_builder())));
+                assert_eq!(write_then_count.as_deref(), Some(&*expected));
+                assert_eq!(count_then_write.as_deref(), Some(&*expected));
+            }
+        }
+    }
+
+    #[test]
+    fn later_write_clears_upsert_resolution() {
+        type Step = fn(Builder) -> Builder;
+        let writes: [Step; 3] = [|b| b.insert("{}"), |b| b.update("{}"), Builder::delete];
+        for write in writes {
+            assert_eq!(
+                sent_prefer(write(table_builder().upsert("{}"))).unwrap(),
+                "return=representation"
+            );
+        }
+    }
+
+    #[test]
+    fn count_sends_no_range_header() {
+        type Step = fn(Builder) -> Builder;
+        let counts: [Step; 3] = [
+            Builder::exact_count,
+            Builder::planned_count,
+            Builder::estimated_count,
+        ];
+        for count in counts {
+            let request = count(table_builder()).build().build().unwrap();
+            assert!(request.headers().get("Range").is_none());
+            assert!(request.headers().get("Range-Unit").is_none());
+        }
+    }
+
+    #[test]
+    fn count_keeps_limit_range() {
+        let request = table_builder()
+            .limit(5)
+            .exact_count()
+            .build()
+            .build()
+            .unwrap();
+        assert_eq!(request.headers()["Range"], "0-4");
+    }
+
+    #[test]
+    fn later_count_replaces_earlier_count() {
+        assert_eq!(
+            sent_prefer(table_builder().exact_count().planned_count()).unwrap(),
+            "count=planned"
         );
     }
 
