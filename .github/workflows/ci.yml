@@ -54,7 +54,9 @@ jobs:
       # Compares this crate's public API with the last version on crates.io,
       # and fails if the change needs a bigger version bump than the one in
       # Cargo.toml. It does not see breaks that come from a dependency type
-      # in the API (like the reqwest 0.11 -> 0.13 bump) or from the MSRV.
+      # in the API (like the reqwest 0.11 -> 0.13 bump) or from the MSRV. A
+      # new reqwest or http major version is a major release: mark that
+      # commit as breaking by hand (see CONTRIBUTING.md).
       - uses: obi1kenobi/cargo-semver-checks-action@v2
         with:
           feature-group: all-features

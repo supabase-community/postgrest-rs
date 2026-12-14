@@ -26,8 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   reqwest types remain only in documented escape hatches
   (`Postgrest::with_client`, `Builder::build`, `Response::into_reqwest`,
-  `RequestError::as_reqwest`, and the `postgrest::reqwest` re-export). They do
-  not follow this crate's semver.
+  `RequestError::as_reqwest`, and the `postgrest::reqwest` re-export). A move
+  to a new reqwest major version is a major release of this crate
+  ([#135](https://github.com/supabase-community/postgrest-rs/issues/135)).
 - `ApiError`, `PlanFormat` and `ExplainOptions` are `#[non_exhaustive]`, so
   later releases can add fields and variants. The `ExplainOptions` fields are
   private: build it with `ExplainOptions::default().format(..).analyze(..)`

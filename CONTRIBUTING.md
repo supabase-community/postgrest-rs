@@ -63,6 +63,9 @@ next version, and groups them in the changelog as set in `release-plz.toml`:
   the [MSRV policy](README.md#minimum-supported-rust-version).
 - `fix: ...` a bug fix (patch release).
 - A breaking change gets a `!` (`feat!: ...`) or a `BREAKING CHANGE:` footer.
+  A move to a new major version of `reqwest` or `http` is breaking too: their
+  types are part of this crate's API, and cargo-semver-checks does not see
+  that change.
 - `test:`, `ci:`, `refactor:` and `chore:` commits do not show up in the
   changelog.
 
