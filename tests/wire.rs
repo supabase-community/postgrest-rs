@@ -179,7 +179,7 @@ async fn filters_build_the_query() {
     let request = sent(|client| {
         client
             .from("users")
-            .not("eq", "status", "OFFLINE")
+            .not("status", "eq", "OFFLINE")
             .and("age.gte.18,age.lte.65")
             .or("id.eq.1,id.eq.2")
             .eq("name", "a&b=c")
