@@ -8,7 +8,7 @@ use std::error::Error;
 
 mod common;
 
-use common::{REST_URL, delete_users};
+use common::REST_URL;
 
 #[tokio::test]
 async fn basic_data() -> Result<(), Box<dyn Error>> {
@@ -99,8 +99,6 @@ async fn insert() -> Result<(), Box<dyn Error>> {
 ///
 /// The write tests run in parallel, so each one writes only rows of its own:
 /// two tests that lock the same rows in another order deadlock (`40P01`).
-/// They also never write `ONLINE`, which
-/// `rpc_head_that_falls_back_to_post_returns_only_the_count` counts twice.
 async fn with_user(username: &str) -> postgrest::Result<()> {
     Postgrest::new(REST_URL)
         .from("users")
@@ -157,7 +155,12 @@ async fn upsert_existing() -> Result<(), Box<dyn Error>> {
 async fn upsert_nonexisting() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let username = "client-upsert-new";
-    delete_users(username).await?;
+    client
+        .from("users")
+        .eq("username", username)
+        .delete()
+        .execute::<()>()
+        .await?;
     let resp = client
         .from("users")
         .upsert(&json!({"username": username, "status": "OFFLINE"}))
@@ -190,7 +193,10 @@ async fn update() -> Result<(), Box<dyn Error>> {
     let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(status, 200);
-    assert_eq!(body[0]["data"], json!({"updated": true}));
+    let rows = body.as_array().expect("an array of rows");
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["username"], username);
+    assert_eq!(rows[0]["data"], json!({"updated": true}));
 
     Ok(())
 }
@@ -622,9 +628,13 @@ async fn rpc_get_with_a_null_argument_falls_back_to_post() -> Result<(), Box<dyn
 #[tokio::test]
 async fn rpc_head_that_falls_back_to_post_returns_only_the_count() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
+    // Only seed users that no test writes, so a parallel write cannot change
+    // the count between the two requests.
+    let seed = ["supabot", "awailas", "dragarcia"];
     let ((), online) = client
         .from("users")
         .eq("status", "ONLINE")
+        .in_("username", seed)
         .exact_count()
         .head()
         .execute_with_count()
@@ -632,6 +642,7 @@ async fn rpc_head_that_falls_back_to_post_returns_only_the_count() -> Result<(),
 
     let ((), total) = client
         .rpc("users_with_status", &json!({"statuses": ["ONLINE"]}))
+        .in_("username", seed)
         .exact_count()
         .head()
         .execute_with_count()
