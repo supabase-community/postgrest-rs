@@ -142,6 +142,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `csv()` docs say that an embed is one cell of JSON, and that a spread
+  embed (`...table(columns)`, PostgREST 11 or later) gives flat columns
+  ([#192](https://github.com/supabase-community/postgrest-rs/issues/192)).
 - Typed requests and responses with serde: `insert`, `upsert`, `update` and
   `rpc` take any `Serialize` body, and `execute::<T>()` deserializes the
   result ([#35](https://github.com/supabase-community/postgrest-rs/issues/35),

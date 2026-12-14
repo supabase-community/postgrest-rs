@@ -1017,6 +1017,14 @@ impl Builder {
 
     /// Asks PostgREST to return the response as CSV (`Accept: text/csv`).
     ///
+    /// An embed, such as `merchant:merchants(name)`, is one CSV cell of JSON
+    /// (`{"name" : "GitHub"}`). To get its columns as CSV columns, spread it
+    /// with `...`, as in `...merchants(merchant:name)` (PostgREST 11 or
+    /// later). When a row has several related rows, as with
+    /// `...messages(message)` on `users`, each spread column is one cell
+    /// with a JSON array of their values; older PostgREST versions reject
+    /// that spread.
+    ///
     /// # Example
     ///
     /// ```
