@@ -85,9 +85,9 @@ impl Response {
     where
         T: DeserializeOwned,
     {
-        let (status, count) = (self.inner.status(), self.count());
+        let (status, headers) = (self.inner.status(), self.inner.headers().clone());
         let body = self.body().await?;
-        decoder.read(status, count, body.as_ref())
+        decoder.read(status, &headers, body.as_ref())
     }
 
     /// The PostgREST error of a non-success response, for

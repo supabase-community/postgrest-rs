@@ -4,6 +4,7 @@
 
 use reqwest::{StatusCode, header::HeaderMap};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::{ApiError, PostgrestError};
 
@@ -77,7 +78,7 @@ impl Decoder {
     {
         self.read(
             response.status(),
-            count(response.headers()),
+            response.headers(),
             response.body().as_ref(),
         )
     }
@@ -85,7 +86,7 @@ impl Decoder {
     pub(crate) fn read<T: DeserializeOwned>(
         &self,
         status: StatusCode,
-        count: Option<u64>,
+        headers: &HeaderMap,
         body: &[u8],
     ) -> Result<(T, Option<u64>), PostgrestError> {
         if !status.is_success() {
@@ -97,10 +98,10 @@ impl Decoder {
         }
         let body = if self.without_rows { &[][..] } else { body };
         let rows = match self.shape {
-            Shape::MaybeSingleRead => at_most_one(body)?,
+            Shape::MaybeSingleRead => at_most_one(body, range_rows(headers))?,
             Shape::Json | Shape::MaybeSingleWrite => from_json(body)?,
         };
-        Ok((rows, count))
+        Ok((rows, count(headers)))
     }
 }
 
@@ -140,35 +141,59 @@ fn null<T: DeserializeOwned>() -> Result<T, PostgrestError> {
     from_json(b"")
 }
 
-/// The one row of a [`Builder::maybe_single`](crate::Builder::maybe_single)
-/// read, or `null` for none. More than one row is the error PostgREST gives
-/// for a single object.
-fn at_most_one<T: DeserializeOwned>(body: &[u8]) -> Result<T, PostgrestError> {
-    if body.is_empty() {
-        return null();
+/// The number of rows in the `Content-Range` header: `3-5/*` is 3 rows and
+/// `*/0` is none.
+fn range_rows(headers: &HeaderMap) -> Option<u64> {
+    let range = headers.get("content-range")?.to_str().ok()?;
+    let (rows, _) = range.split_once('/')?;
+    if rows == "*" {
+        return Some(0);
     }
-    let mut rows: Vec<T> = from_json(body)?;
-    match rows.len() {
-        0 => null(),
-        1 => Ok(rows.remove(0)),
+    let (first, last) = rows.split_once('-')?;
+    let (first, last): (u64, u64) = (first.parse().ok()?, last.parse().ok()?);
+    last.checked_sub(first)?.checked_add(1)
+}
+
+/// The one row of a [`Builder::maybe_single`](crate::Builder::maybe_single)
+/// read, or `null` for none, as the maybe_single_row spec reads it. The row
+/// count comes from `rows` (`Content-Range`), or else from the body: the
+/// elements of an array, or one row. One row is the single element of an
+/// array of one, or else the body itself (a function that returns `int[]`).
+/// More than one row is the error PostgREST gives for a single object.
+fn at_most_one<T: DeserializeOwned>(body: &[u8], rows: Option<u64>) -> Result<T, PostgrestError> {
+    let value: Option<Value> = if body.is_empty() {
+        None
+    } else {
+        Some(serde_json::from_slice(body).map_err(PostgrestError::Deserialize)?)
+    };
+    let rows = rows.unwrap_or(match &value {
+        None => 0,
+        Some(Value::Array(items)) => items.len() as u64,
+        Some(_) => 1,
+    });
+    let row = match (rows, value) {
+        (0, _) | (1, None) => Value::Null,
+        (1, Some(Value::Array(mut items))) if items.len() == 1 => items.remove(0),
+        (1, Some(value)) => value,
         _ => {
             let body = serde_json::json!({
                 "code": "PGRST116",
                 "message": "Cannot coerce the result to a single JSON object",
                 "details": "The result contains more than one row",
             });
-            Err(PostgrestError::Api(Box::new(ApiError::new(
+            return Err(PostgrestError::Api(Box::new(ApiError::new(
                 406,
                 body.to_string(),
-            ))))
+            ))));
         }
-    }
+    };
+    serde_json::from_value(row).map_err(PostgrestError::Deserialize)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn response(status: u16, headers: &[(&str, &str)], body: &str) -> http::Response<String> {
         let mut response = http::Response::builder().status(status);
@@ -242,6 +267,36 @@ mod tests {
         let error = error.api().unwrap();
         assert_eq!(error.status, 406);
         assert_eq!(error.code.as_deref(), Some("PGRST116"));
+    }
+
+    #[test]
+    fn maybe_single_read_counts_the_rows_from_content_range() {
+        let decoder = Decoder::new(true, true);
+        let decode = |range, body| {
+            let headers: &[(&str, &str)] = match range {
+                Some(range) => &[("content-range", range)],
+                None => &[],
+            };
+            decoder.decode::<Option<Value>, _>(&response(200, headers, body))
+        };
+        // One row whose value is an array: a function that returns `int[]`.
+        assert_eq!(decode(Some("0-0/*"), "[1,2]").unwrap(), Some(json!([1, 2])));
+        assert_eq!(
+            decode(Some("0-0/*"), "[[1,2]]").unwrap(),
+            Some(json!([1, 2]))
+        );
+        assert_eq!(
+            decode(Some("0-0/*"), r#""ONLINE""#).unwrap(),
+            Some(json!("ONLINE"))
+        );
+        assert_eq!(decode(Some("*/0"), "[]").unwrap(), None);
+        // A `HEAD` response has no body.
+        assert_eq!(decode(Some("0-0/*"), "").unwrap(), None);
+        let error = decode(Some("0-1/*"), "").unwrap_err();
+        assert_eq!(error.api().unwrap().code.as_deref(), Some("PGRST116"));
+        // Without the header, the body counts.
+        assert_eq!(decode(None, "5").unwrap(), Some(json!(5)));
+        assert!(decode(None, "[1,2]").is_err());
     }
 
     #[test]

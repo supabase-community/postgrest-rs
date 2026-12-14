@@ -198,6 +198,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An invalid header value in `auth()`, `insert_header()` or `schema()` is an
   error from `execute()` instead of a panic, and `Debug` does not print it
   ([#76](https://github.com/supabase-community/postgrest-rs/issues/76)).
+- `maybe_single()` follows the Supabase maybe_single_row spec
+  ([#142](https://github.com/supabase-community/postgrest-rs/issues/142)): a
+  function call is a read whatever its method, so a `POST` call no longer
+  asks for one object; rows are counted from `Content-Range`, so a function
+  that returns one array (such as `int[]`) is that array, and `head()` with
+  more than one row is an error.
 - `Debug` for `Postgrest` and `Builder` no longer prints the values of the
   headers from `insert_header()` and `auth()`, such as the API key or the
   user's JWT. It prints `Sensitive` instead

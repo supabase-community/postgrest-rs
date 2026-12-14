@@ -858,9 +858,12 @@ impl Builder {
     /// More than one row is still [`PostgrestError::Api`] (`406`,
     /// `PGRST116`).
     ///
-    /// A read asks for the usual JSON array, with `limit=2` unless you set a
-    /// limit, and counts its rows; [`Builder::execute_raw`] and
-    /// [`Builder::send`] return that array.
+    /// A read, and any function call, keeps the usual `Accept` and counts its
+    /// rows from the `Content-Range` header, as the maybe_single_row spec
+    /// says: a function that returns one array is one row, and a `HEAD`
+    /// request with more than one row is the error too. A table read also
+    /// sends `limit=2` unless you set a limit. [`Builder::execute_raw`] and
+    /// [`Builder::send`] return the response as it is.
     /// An insert, update or delete asks PostgREST for one object, as
     /// [`Builder::single`] does, so PostgREST rolls back a change to more
     /// than one row. Add [`Builder::select`] to get the row: without it, the
@@ -1433,7 +1436,7 @@ impl Builder {
         {
             self.headers.map.insert("Prefer", prefer);
         }
-        if is_read && self.maybe_single && self.query_mut("limit").is_none() {
+        if is_read && !self.rpc && self.maybe_single && self.query_mut("limit").is_none() {
             // Two rows are enough to tell that there is more than one.
             self.queries.push(("limit".to_owned(), "2".to_owned()));
         }
@@ -1441,7 +1444,7 @@ impl Builder {
             self.headers
                 .map
                 .insert("Content-Type", HeaderValue::from_static("application/json"));
-            if self.maybe_single {
+            if self.maybe_single && !self.rpc {
                 // Lets PostgREST roll back a change to more than one row.
                 self.headers
                     .map
@@ -1617,7 +1620,8 @@ impl Builder {
 
     /// How to read the response to this request.
     fn decoder(&self) -> Decoder {
-        let decoder = Decoder::new(self.maybe_single, self.is_read());
+        // A function call is a read for `maybe_single`, whatever its method.
+        let decoder = Decoder::new(self.maybe_single, self.is_read() || self.rpc);
         // A function call with `head()` may have fallen back to a `POST`,
         // which returns its rows: they are not read.
         if self.head && self.rpc {

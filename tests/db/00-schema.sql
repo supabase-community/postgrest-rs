@@ -55,6 +55,12 @@ RETURNS SETOF users AS $$
   SELECT * FROM users WHERE status = ANY(statuses);
 $$ LANGUAGE SQL STABLE;
 
+-- A function that returns one array value: one row for maybe_single
+CREATE FUNCTION public.status_list()
+RETURNS user_status[] AS $$
+  SELECT ARRAY['ONLINE', 'OFFLINE']::user_status[];
+$$ LANGUAGE SQL IMMUTABLE;
+
 -- SECOND SCHEMA USERS
 CREATE TYPE personal.user_status AS ENUM ('ONLINE', 'OFFLINE');
 CREATE TABLE personal.users(
