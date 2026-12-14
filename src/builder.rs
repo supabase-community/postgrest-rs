@@ -13,8 +13,8 @@ use serde::{
 use serde_json::{Map, Value};
 
 use crate::{
-    Decoder, Error, Response, access_token::AccessToken, decode::check_rollback,
-    filter::push_quoted, retry,
+    Decoder, Error, Response, access_token::AccessToken, deadline::Deadline,
+    decode::check_rollback, filter::push_quoted, retry,
 };
 use reqwest::{
     Client, Method, RequestBuilder,
@@ -1546,7 +1546,12 @@ impl Builder {
                     .into(),
             ));
         }
-        self.build_request()
+        let timeout = self.timeout;
+        let request = self.build_request()?;
+        Ok(match timeout {
+            Some(timeout) => request.timeout(fetch_safe(timeout)),
+            None => request,
+        })
     }
 
     fn build_request(mut self) -> crate::Result<RequestBuilder> {
@@ -1612,18 +1617,11 @@ impl Builder {
         } else {
             self.method
         };
-        let mut request = self
+        let request = self
             .client
             .request(method, self.url)
             .query(&self.queries)
             .body(body);
-        if let Some(timeout) = self.timeout {
-            // `fetch` takes the timeout in `i32` milliseconds, and reqwest
-            // panics on a longer one: about 24.8 days is as long as it waits.
-            #[cfg(target_arch = "wasm32")]
-            let timeout = timeout.min(Duration::from_millis(i32::MAX as u64));
-            request = request.timeout(timeout);
-        }
         Ok(self.headers.apply(request))
     }
 
@@ -1812,12 +1810,13 @@ impl Builder {
     /// or [`Builder::execute_raw`] to get PostgREST errors as
     /// [`Error::Api`].
     pub async fn send(mut self) -> crate::Result<Response> {
+        let deadline = self.timeout.map(fetch_safe).and_then(Deadline::after);
         let Some(access_token) = self.access_token.take() else {
-            return self.send_once().await;
+            return self.send_once(deadline).await;
         };
         let renewal = self.clone();
         let token = access_token.get().await?;
-        let resp = self.with_token(&token).send_once().await?;
+        let resp = self.with_token(&token).send_once(deadline).await?;
         if !rejects_the_token(&resp) {
             return Ok(resp);
         }
@@ -1827,20 +1826,31 @@ impl Builder {
         // request once more. The second answer is the result, whatever it
         // is, so the renewal cannot loop.
         let token = access_token.get().await?;
-        renewal.with_token(&token).send_once().await
+        renewal.with_token(&token).send_once(deadline).await
     }
 
-    /// Sends the request, with the automatic retries of a `GET` or `HEAD`.
-    async fn send_once(self) -> crate::Result<Response> {
+    /// Sends the request by `deadline`, with the automatic retries of a
+    /// `GET` or `HEAD`.
+    async fn send_once(self, deadline: Option<Deadline>) -> crate::Result<Response> {
         let retry = self.retry;
         let (client, request) = self.build_request()?.build_split();
-        let request = request.map_err(Error::request)?;
+        let mut request = request.map_err(Error::request)?;
         if retry && retry::may_retry(request.method()) {
-            return retry::send(&client, request).await;
+            return retry::send(&client, request, deadline).await;
         }
+        *request.timeout_mut() = deadline.map(Deadline::remaining);
         let resp = client.execute(request).await;
         resp.map(Response::new).map_err(Error::request)
     }
+}
+
+/// `timeout`, clamped on wasm32: `fetch` takes the timeout in `i32`
+/// milliseconds, and reqwest panics on a longer one, so about 24.8 days is
+/// as long as it waits.
+fn fetch_safe(timeout: Duration) -> Duration {
+    #[cfg(target_arch = "wasm32")]
+    let timeout = timeout.min(Duration::from_millis(i32::MAX as u64));
+    timeout
 }
 
 /// Whether `resp` rejects the access token: a `401` whose `WWW-Authenticate`

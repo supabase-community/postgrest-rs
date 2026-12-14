@@ -15,7 +15,9 @@ use std::{
     },
 };
 
-use common::{REST_URL, RLS_TESTER_JWT, api_error, header, server_responding};
+use common::{
+    REST_URL, RLS_TESTER_JWT, api_error, header, invalid_token, received, server_responding,
+};
 use postgrest::{Error, Postgrest};
 use serde_json::{Value, json};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers};
@@ -37,20 +39,8 @@ async fn server_answering(status: u16) -> MockServer {
     server_responding(ResponseTemplate::new(status).set_body_string("[]")).await
 }
 
-/// PostgREST's `401` for a token it rejects (RFC 6750, section 3.1).
-fn invalid_token() -> ResponseTemplate {
-    ResponseTemplate::new(401).insert_header(
-        "www-authenticate",
-        r#"Bearer error="invalid_token", error_description="JWT expired""#,
-    )
-}
-
 async fn server_rejecting_tokens() -> MockServer {
     server_responding(invalid_token()).await
-}
-
-async fn received(server: &MockServer) -> Vec<Request> {
-    server.received_requests().await.expect("recording is on")
 }
 
 fn authorization(request: &Request) -> Option<&str> {

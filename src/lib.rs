@@ -102,6 +102,8 @@
 mod access_token;
 mod builder;
 mod client_info;
+mod clock;
+mod deadline;
 mod decode;
 mod error;
 mod filter;
@@ -392,19 +394,22 @@ impl Postgrest {
         self
     }
 
-    /// Returns this client set to fail an HTTP request that takes longer
-    /// than `timeout`, from the start of the request to the end of the
-    /// response body, with an [`Error::Request`] that
-    /// [`RequestError::is_timeout`] tells apart.
+    /// Returns this client set to fail a request that takes longer than
+    /// `timeout`, from its start to the end of the response body, with an
+    /// [`Error::Request`] that [`RequestError::is_timeout`] tells apart.
+    ///
+    /// The timeout is one deadline for the whole request: the callback of
+    /// [`Postgrest::access_token`], the attempts of an automatic
+    /// [`retry`](Postgrest::retry) and the waits between them, and the
+    /// request sent again after a token renewal all count toward it. An
+    /// attempt that reaches the deadline is not sent again, and a retry
+    /// whose wait would pass it is not made: the last attempt's response or
+    /// error is then the result. The callback itself is not cancelled.
     ///
     /// It works on every target, also on wasm32, where reqwest's client has
     /// no timeout. It replaces the timeout of a client passed to
-    /// [`Postgrest::with_client`]. It applies to each HTTP request: the
-    /// callback of [`Postgrest::access_token`] is not part of it, and the
-    /// second request of a token renewal and each attempt of an automatic
-    /// [`retry`](Postgrest::retry) get a timeout of their own. The
-    /// request of [`Builder::into_http`] has no timeout: set it on the
-    /// client that sends it.
+    /// [`Postgrest::with_client`]. The request of [`Builder::into_http`]
+    /// has no timeout: set it on the client that sends it.
     ///
     /// On wasm32, `fetch` waits at most about 24.8 days (`i32::MAX`
     /// milliseconds), and a timeout while the response body is read is an
@@ -429,9 +434,10 @@ impl Postgrest {
     /// Returns this client with automatic retries on (the default) or off.
     ///
     /// With retries on, a `GET` or `HEAD` request is sent again after a
-    /// network failure (no connection, a dropped connection, or the
-    /// [`timeout`](Postgrest::timeout) of one attempt) or a `503` or `520`
-    /// response, at most 4 attempts in all. The last attempt's response or
+    /// network failure (no connection, a dropped connection, or the timeout
+    /// of a client passed to [`Postgrest::with_client`]) or a `503` or
+    /// `520` response, at most 4 attempts in all. Reaching the
+    /// [`timeout`](Postgrest::timeout) of this client is not retried. The last attempt's response or
     /// error is the result. Before the n-th retry, the client waits the
     /// response's `Retry-After`, or a random time up to 1, 2 and then 4
     /// seconds, and it sends `X-Retry-Count: n`. A `Retry-After` over 30

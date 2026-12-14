@@ -12,7 +12,11 @@ use std::time::{Duration, SystemTime};
 use http::{HeaderValue, Method, StatusCode};
 use reqwest::{Client, Request};
 
-use crate::{Error, Response};
+use crate::{
+    Error, Response,
+    clock::{now, random, sleep},
+    deadline::Deadline,
+};
 
 /// The attempts of one request, the first included.
 const MAX_ATTEMPTS: u32 = 4;
@@ -27,12 +31,20 @@ pub(crate) fn may_retry(method: &Method) -> bool {
 
 /// Sends `request` with `client`, and sends it again as the spec says.
 /// `request` is a `GET` or `HEAD`, so its body, if any, is in memory.
-pub(crate) async fn send(client: &Client, request: Request) -> crate::Result<Response> {
+///
+/// Each attempt gets what is left of `deadline`, and a wait that would pass
+/// it ends the retries: the timeout is one for the whole request.
+pub(crate) async fn send(
+    client: &Client,
+    request: Request,
+    deadline: Option<Deadline>,
+) -> crate::Result<Response> {
     let mut retries = 0;
     loop {
         let mut attempt = request
             .try_clone()
             .expect("a GET or HEAD request has no streamed body");
+        *attempt.timeout_mut() = deadline.map(Deadline::remaining);
         if retries > 0 {
             attempt
                 .headers_mut()
@@ -41,7 +53,9 @@ pub(crate) async fn send(client: &Client, request: Request) -> crate::Result<Res
         let outcome = client.execute(attempt).await;
         let transient = match &outcome {
             Ok(resp) => is_transient(resp.status()),
-            Err(error) => is_network_failure(error),
+            // With a deadline, a timeout is the deadline's: it ends the
+            // request. Only the timeout of a `with_client` client is retried.
+            Err(error) => is_network_failure(error) && !(deadline.is_some() && error.is_timeout()),
         };
         let retry_after = outcome
             .as_ref()
@@ -50,7 +64,8 @@ pub(crate) async fn send(client: &Client, request: Request) -> crate::Result<Res
             .and_then(|value| value.to_str().ok());
         let wait = (transient && retries + 1 < MAX_ATTEMPTS)
             .then(|| delay(retries + 1, retry_after, now(), random()))
-            .flatten();
+            .flatten()
+            .filter(|wait| deadline.is_none_or(|deadline| *wait < deadline.remaining()));
         let Some(wait) = wait else {
             return outcome.map(Response::new).map_err(Error::request);
         };
@@ -102,70 +117,6 @@ fn delay(retry: u32, retry_after: Option<&str>, now: SystemTime, random: f64) ->
             let bound = Duration::from_secs(1u64 << (retry - 1).min(5)).min(MAX_WAIT);
             Some(bound.mul_f64(random.clamp(0.0, 1.0)))
         }
-    }
-}
-
-// The targets where reqwest uses the JavaScript `fetch` (as in
-// `RequestError::is_connect`) use JavaScript's clock, random numbers and
-// timer; the others run on Tokio, as reqwest's native client does.
-#[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
-use js::{now, random, sleep};
-#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
-use native::{now, random, sleep};
-
-#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
-mod native {
-    use std::{
-        hash::{BuildHasher, Hasher},
-        time::{Duration, SystemTime},
-    };
-
-    pub(super) fn now() -> SystemTime {
-        SystemTime::now()
-    }
-
-    /// A random number from 0 to 1. A new `RandomState` has random keys, so
-    /// clients that lost the same connection wait for different times.
-    pub(super) fn random() -> f64 {
-        let bits = std::collections::hash_map::RandomState::new()
-            .build_hasher()
-            .finish();
-        (bits >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    pub(super) async fn sleep(wait: Duration) {
-        tokio::time::sleep(wait).await;
-    }
-}
-
-#[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
-mod js {
-    use std::time::{Duration, SystemTime};
-
-    use wasm_bindgen::prelude::*;
-
-    #[wasm_bindgen]
-    extern "C" {
-        #[wasm_bindgen(js_name = setTimeout)]
-        fn set_timeout(callback: &js_sys::Function, milliseconds: i32) -> JsValue;
-    }
-
-    /// `SystemTime::now` panics here.
-    pub(super) fn now() -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_millis(js_sys::Date::now() as u64)
-    }
-
-    pub(super) fn random() -> f64 {
-        js_sys::Math::random()
-    }
-
-    pub(super) async fn sleep(wait: Duration) {
-        // A wait is at most 30 seconds, so the milliseconds fit an `i32`.
-        let milliseconds = wait.as_millis() as i32;
-        let promise = js_sys::Promise::new(&mut |resolve, _| {
-            set_timeout(&resolve, milliseconds);
-        });
-        let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
     }
 }
 
