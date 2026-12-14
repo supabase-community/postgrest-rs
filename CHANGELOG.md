@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of a struct literal
   ([#89](https://github.com/supabase-community/postgrest-rs/issues/89)).
 - The minimum supported Rust version is 1.85, the minimum of reqwest 0.13.
+- TLS is chosen with features: `rustls` (the default, as before) or
+  `native-tls`. With `default-features = false` and neither feature, only
+  `http` URLs work
+  ([#136](https://github.com/supabase-community/postgrest-rs/issues/136)).
 - Table and function names are percent-encoded as one path segment
   ([#78](https://github.com/supabase-community/postgrest-rs/issues/78)).
   A name that was percent-encoded by hand, or that carried a path or a query,

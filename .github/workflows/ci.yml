@@ -35,6 +35,9 @@ jobs:
       - name: Check with no default features
         run: cargo check --all-targets --no-default-features
 
+      - name: Check with native-tls only
+        run: cargo check --all-targets --no-default-features --features native-tls
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
@@ -149,6 +152,15 @@ jobs:
 
       - name: Run tests
         run: cargo test --all-features
+
+      # --all-features above turns on both TLS backends. Check each feature
+      # set on its own once; the PostgREST version does not matter here.
+      - name: Run TLS tests with each feature set
+        if: matrix.postgrest == 'v14.18'
+        run: |
+          cargo test --no-default-features --test tls
+          cargo test --test tls
+          cargo test --no-default-features --features native-tls --test tls
 
   wasm:
     name: Wasm (PostgREST v14.18)

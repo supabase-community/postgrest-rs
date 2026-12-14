@@ -80,6 +80,16 @@
 //! A non-2xx response is [`PostgrestError::Api`], with PostgREST's `code`,
 //! `message`, `details` and `hint`.
 //!
+//! ## Features
+//!
+//! - `rustls` (default): TLS with rustls and the aws-lc-rs crypto provider.
+//! - `native-tls`: TLS with the platform's library (OpenSSL,
+//!   Security.framework or SChannel).
+//!
+//! Without either, only `http` URLs work. Other reqwest features, such as
+//! `http2` or `charset`, can be turned on in your own `Cargo.toml`: Cargo
+//! adds them to the reqwest that this crate uses.
+//!
 //! Check out the [README][readme] for more info.
 //!
 //! [postgrest]: https://postgrest.org

@@ -11,9 +11,16 @@ categories = ["development-tools"]
 edition = "2024"
 rust-version = "1.85"
 
+[features]
+default = ["rustls"]
+# TLS with rustls and the aws-lc-rs crypto provider.
+rustls = ["reqwest/rustls"]
+# TLS with the platform's library: OpenSSL, Security.framework or SChannel.
+native-tls = ["reqwest/native-tls"]
+
 [dependencies]
 http = "1"
-reqwest = { version = "0.13", default-features = false, features = ["query", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["query"] }
 serde = "1"
 serde_json = "1"
 

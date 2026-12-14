@@ -102,9 +102,9 @@ impl Response {
         }
     }
 
-    /// Reads the body. The body of an error is read as text, with the
-    /// charset of the response; if it cannot be read, it is empty, so the
-    /// error keeps its status.
+    /// Reads the body. The body of an error is read as text (UTF-8, or the
+    /// charset of the response with reqwest's `charset` feature); if it
+    /// cannot be read, it is empty, so the error keeps its status.
     async fn body(self) -> Result<impl AsRef<[u8]>, PostgrestError> {
         if self.is_success() {
             return self.inner.bytes().await.map_err(PostgrestError::request);
