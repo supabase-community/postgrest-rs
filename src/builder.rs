@@ -10,7 +10,7 @@ use serde::{
     de::{DeserializeOwned, IgnoredAny},
 };
 
-use crate::{ApiError, Decoder, PostgrestError, Response, filter::push_quoted};
+use crate::{Decoder, PostgrestError, Response, filter::push_quoted};
 use reqwest::{
     Client, Method, RequestBuilder,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -1516,13 +1516,10 @@ impl Builder {
     /// ```
     pub async fn execute_raw(self) -> Result<Response, PostgrestError> {
         let resp = self.send().await?;
-        let status = resp.status();
         if resp.is_success() {
             return Ok(resp);
         }
-        // Keep the status even if the error body cannot be read.
-        let body = resp.text().await.unwrap_or_default();
-        Err(PostgrestError::Api(Box::new(ApiError::new(status, body))))
+        Err(resp.into_error().await)
     }
 
     /// Builds the PostgREST request as a plain [`http::Request`], to send
@@ -1567,10 +1564,7 @@ impl Builder {
 
     /// How to read the response to this request.
     fn decoder(&self) -> Decoder {
-        Decoder {
-            maybe_single: self.maybe_single,
-            is_read: self.is_read(),
-        }
+        Decoder::new(self.maybe_single, self.is_read())
     }
 
     /// Sends the PostgREST request and returns the response as it is: a
@@ -1978,11 +1972,16 @@ mod tests {
     #[test]
     fn into_http_decoder_follows_the_request() {
         let decoder = |builder: Builder| builder.into_http().unwrap().1;
-        let read = decoder(table_builder().maybe_single());
-        assert!(read.maybe_single && read.is_read);
-        let write = decoder(table_builder().maybe_single().delete());
-        assert!(write.maybe_single && !write.is_read);
-        assert!(!decoder(table_builder()).maybe_single);
+        assert_eq!(
+            decoder(table_builder().maybe_single()),
+            Decoder::new(true, true)
+        );
+        assert_eq!(
+            decoder(table_builder().maybe_single().delete()),
+            Decoder::new(true, false)
+        );
+        assert_eq!(decoder(table_builder()), Decoder::new(false, true));
+        assert_eq!(decoder(table_builder().delete()), decoder(table_builder()));
     }
 
     #[test]

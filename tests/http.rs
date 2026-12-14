@@ -76,7 +76,7 @@ fn insert_with_another_client() {
         .insert(&NewMessage {
             message: "sent with ureq",
             channel_id: 1,
-            username: "supabot",
+            username: "kiwicopple",
         })
         .into_http()
         .unwrap();

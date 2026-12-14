@@ -14,13 +14,32 @@ use crate::{ApiError, PostgrestError};
 /// It keeps what the request asked for, such as
 /// [`Builder::maybe_single`](crate::Builder::maybe_single), so use the
 /// decoder that came with the request.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Decoder {
-    pub(crate) maybe_single: bool,
-    pub(crate) is_read: bool,
+    shape: Shape,
+}
+
+/// What the body of a successful response holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    /// JSON: the rows, or the result of a function.
+    Json,
+    /// A `maybe_single` read: an array of at most one row.
+    MaybeSingleRead,
+    /// A `maybe_single` write: one object, or PostgREST's error for no row.
+    MaybeSingleWrite,
 }
 
 impl Decoder {
+    pub(crate) fn new(maybe_single: bool, is_read: bool) -> Self {
+        let shape = match (maybe_single, is_read) {
+            (false, _) => Shape::Json,
+            (true, true) => Shape::MaybeSingleRead,
+            (true, false) => Shape::MaybeSingleWrite,
+        };
+        Decoder { shape }
+    }
+
     /// Deserializes the JSON body of `response` into `T`, as
     /// [`Builder::execute`](crate::Builder::execute) does: a non-success
     /// status code is [`PostgrestError::Api`], and an empty body
@@ -58,19 +77,23 @@ impl Decoder {
         body: &[u8],
     ) -> Result<(T, Option<u64>), PostgrestError> {
         if !status.is_success() {
-            let error = ApiError::new(status.as_u16(), String::from_utf8_lossy(body).into_owned());
-            if self.maybe_single && !self.is_read && is_no_row(&error) {
+            let error = api_error(status, body);
+            if self.shape == Shape::MaybeSingleWrite && is_no_row(&error) {
                 return Ok((null()?, None));
             }
             return Err(PostgrestError::Api(Box::new(error)));
         }
-        let rows = if self.maybe_single && self.is_read {
-            at_most_one(body)?
-        } else {
-            from_json(body)?
+        let rows = match self.shape {
+            Shape::MaybeSingleRead => at_most_one(body)?,
+            Shape::Json | Shape::MaybeSingleWrite => from_json(body)?,
         };
         Ok((rows, count))
     }
+}
+
+/// The PostgREST error of a response with a non-success `status`.
+pub(crate) fn api_error(status: StatusCode, body: &[u8]) -> ApiError {
+    ApiError::new(status.as_u16(), String::from_utf8_lossy(body).into_owned())
 }
 
 /// The total number of rows, from the `Content-Range` header (`0-24/3573` or
@@ -142,10 +165,7 @@ mod tests {
         response.body(body.to_owned()).unwrap()
     }
 
-    const TABLE: Decoder = Decoder {
-        maybe_single: false,
-        is_read: true,
-    };
+    const TABLE: Decoder = Decoder { shape: Shape::Json };
 
     #[test]
     fn decodes_json_rows() {
@@ -197,10 +217,7 @@ mod tests {
 
     #[test]
     fn maybe_single_read_takes_at_most_one_row() {
-        let decoder = Decoder {
-            maybe_single: true,
-            is_read: true,
-        };
+        let decoder = Decoder::new(true, true);
         let decode = |body| decoder.decode::<Option<Value>, _>(&response(200, &[], body));
         assert_eq!(decode("").unwrap(), None);
         assert_eq!(decode("[]").unwrap(), None);
@@ -213,10 +230,7 @@ mod tests {
 
     #[test]
     fn maybe_single_write_reads_no_row_as_null() {
-        let decoder = Decoder {
-            maybe_single: true,
-            is_read: false,
-        };
+        let decoder = Decoder::new(true, false);
         let no_row = json!({"code": "PGRST116", "details": "The result contains 0 rows"});
         let (row, count) = decoder
             .decode_with_count::<Option<Value>, _>(&response(406, &[], &no_row.to_string()))

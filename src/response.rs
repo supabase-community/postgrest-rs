@@ -86,13 +86,31 @@ impl Response {
         T: DeserializeOwned,
     {
         let (status, count) = (self.inner.status(), self.count());
-        let body = match self.inner.bytes().await {
-            Ok(body) => body,
-            // Keep the status of an error even if its body cannot be read.
-            Err(_) if !status.is_success() => Default::default(),
-            Err(error) => return Err(PostgrestError::request(error)),
-        };
-        decoder.read(status, count, &body)
+        let body = self.body().await?;
+        decoder.read(status, count, body.as_ref())
+    }
+
+    /// The PostgREST error of a non-success response, for
+    /// [`Builder::execute_raw`].
+    ///
+    /// [`Builder::execute_raw`]: crate::Builder::execute_raw
+    pub(crate) async fn into_error(self) -> PostgrestError {
+        let status = self.inner.status();
+        match self.body().await {
+            Ok(body) => PostgrestError::Api(Box::new(decode::api_error(status, body.as_ref()))),
+            Err(error) => error,
+        }
+    }
+
+    /// Reads the body. The body of an error that cannot be read is empty,
+    /// so the error keeps its status.
+    async fn body(self) -> Result<impl AsRef<[u8]>, PostgrestError> {
+        let success = self.is_success();
+        match self.inner.bytes().await {
+            Ok(body) => Ok(body),
+            Err(_) if !success => Ok(Default::default()),
+            Err(error) => Err(PostgrestError::request(error)),
+        }
     }
 
     /// The underlying `reqwest` response. An escape hatch: see
