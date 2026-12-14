@@ -25,9 +25,12 @@ async fn a_dry_run_the_server_committed_is_an_error() {
     let insert = || client.from("users").insert(&json!({"id": 1})).dry_run();
 
     let result = insert().execute::<Value>().await;
-    assert!(matches!(result, Err(Error::DryRunCommitted)), "{result:?}");
+    assert!(
+        matches!(result, Err(Error::DryRunUnconfirmed)),
+        "{result:?}"
+    );
     let raw = insert().execute_raw().await;
-    assert!(matches!(raw, Err(Error::DryRunCommitted)), "{raw:?}");
+    assert!(matches!(raw, Err(Error::DryRunUnconfirmed)), "{raw:?}");
     // `send` returns the response as it is.
     assert_eq!(insert().send().await.unwrap().status(), 201);
 
@@ -42,6 +45,15 @@ async fn a_dry_run_the_server_committed_is_an_error() {
 async fn a_dry_run_returns_the_rows_and_writes_nothing() {
     let client = Postgrest::new(REST_URL);
     let username = "dry-run-insert";
+    // A run against a server that commits would leave the row behind.
+    let delete = || {
+        client
+            .from("users")
+            .eq("username", username)
+            .delete()
+            .execute::<()>()
+    };
+    delete().await.unwrap();
 
     let rows: Vec<Value> = client
         .from("users")
@@ -60,10 +72,12 @@ async fn a_dry_run_returns_the_rows_and_writes_nothing() {
         .execute()
         .await
         .unwrap();
+    delete().await.unwrap();
     assert!(stored.is_empty(), "the insert was committed: {stored:?}");
 }
 
-/// `nulls=stripped` needs PostgREST 11.2; v10 answers `415`.
+/// `nulls=stripped` needs PostgREST 11.2; v10 answers `415`. CI runs v10,
+/// v14 and v16, so the major version is enough here.
 #[tokio::test]
 async fn strip_nulls_leaves_out_null_fields() {
     if postgrest_major().await < 11 {

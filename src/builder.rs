@@ -13,7 +13,8 @@ use serde::{
 use serde_json::{Map, Value};
 
 use crate::{
-    Decoder, Error, Response, access_token::AccessToken, decode::rolled_back, filter::push_quoted,
+    Decoder, Error, Response, access_token::AccessToken, decode::check_rollback,
+    filter::push_quoted,
 };
 use reqwest::{
     Client, Method, RequestBuilder,
@@ -926,7 +927,7 @@ impl Builder {
     /// # }
     /// ```
     pub fn maybe_single(mut self) -> Self {
-        self.set_accept(HeaderValue::from_static("application/json"));
+        self.set_accept(HeaderValue::from_static(JSON));
         self.maybe_single = true;
         self
     }
@@ -938,11 +939,12 @@ impl Builder {
     ///
     /// The server must allow it with `db-tx-end = commit-allow-override`
     /// (or `rollback-allow-override`). PostgREST's default, `commit`, ignores
-    /// the preference and commits. PostgREST lists `tx=rollback` in the
-    /// `Preference-Applied` header only when it rolled back, so without it
+    /// the preference and commits. PostgREST confirms the rollback with
+    /// `tx=rollback` in the `Preference-Applied` header, so without it
     /// [`Builder::execute`] and [`Builder::execute_raw`] return
-    /// [`Error::DryRunCommitted`]: the change was saved.
-    /// [`Builder::send`] returns the response as it is.
+    /// [`Error::DryRunUnconfirmed`]: on a server with the default, the
+    /// change was saved. [`Builder::send`] returns the response as it is,
+    /// for example to read the saved rows.
     ///
     /// # Example
     ///
@@ -1707,8 +1709,8 @@ impl Builder {
         if !resp.is_success() {
             return Err(resp.into_error().await);
         }
-        if dry_run && !rolled_back(resp.header("preference-applied")) {
-            return Err(Error::DryRunCommitted);
+        if dry_run {
+            check_rollback(resp.headers())?;
         }
         Ok(resp)
     }
@@ -2327,10 +2329,17 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_decoder_checks_the_rollback() {
-        let decoder = |builder: Builder| format!("{:?}", builder.into_http().unwrap().1);
-        assert!(decoder(table_builder().dry_run()).contains("dry_run: true"));
-        assert!(decoder(table_builder()).contains("dry_run: false"));
+    fn into_http_decoder_checks_the_rollback_of_a_dry_run() {
+        let unconfirmed = http::Response::new("[]");
+        let decode = |builder: Builder| {
+            let (_, decoder) = builder.into_http().unwrap();
+            decoder.decode::<serde_json::Value, _>(&unconfirmed)
+        };
+        assert!(matches!(
+            decode(table_builder().dry_run()),
+            Err(Error::DryRunUnconfirmed)
+        ));
+        assert!(decode(table_builder()).is_ok());
     }
 
     #[test]

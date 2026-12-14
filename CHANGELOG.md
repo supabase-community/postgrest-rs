@@ -201,7 +201,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The server must allow it with `db-tx-end = commit-allow-override`:
   PostgREST's default ignores it and commits. So when PostgREST does not
   confirm the rollback in `Preference-Applied`, `execute()` and
-  `execute_raw()` return the new `Error::DryRunCommitted`, as supabase-py
+  `execute_raw()` return the new `Error::DryRunUnconfirmed`, as supabase-py
   does.
 - `strip_nulls()` leaves out the `null` fields of JSON results
   (`nulls=stripped`, PostgREST 11.2+)

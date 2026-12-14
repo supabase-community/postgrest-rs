@@ -28,9 +28,13 @@ pub enum Error {
     /// [`Builder::auth`](crate::Builder::auth).
     AccessToken(Box<dyn std::error::Error + Send + Sync>),
     /// A request with [`Builder::dry_run`](crate::Builder::dry_run) succeeded,
-    /// but PostgREST did not roll it back, so its change was saved. The
-    /// server needs `db-tx-end = commit-allow-override`.
-    DryRunCommitted,
+    /// but PostgREST did not confirm its rollback. With `db-tx-end =
+    /// commit`, PostgREST's default, the change was saved: the server needs
+    /// `commit-allow-override`. (With `db-tx-end = rollback`, which rolls back
+    /// every request without saying so, nothing was saved.) To read the
+    /// response, such as the saved rows, use
+    /// [`Builder::send`](crate::Builder::send).
+    DryRunUnconfirmed,
 }
 
 /// An error response from PostgREST.
@@ -130,9 +134,9 @@ impl fmt::Display for Error {
             Error::Serialize(e) => write!(f, "serialization error: {}", e),
             Error::Deserialize(e) => write!(f, "deserialization error: {}", e),
             Error::AccessToken(e) => write!(f, "access token error: {}", e),
-            Error::DryRunCommitted => f.write_str(
-                "the dry run was committed: PostgREST did not apply `Prefer: tx=rollback` \
-                 (the server needs db-tx-end = commit-allow-override)",
+            Error::DryRunUnconfirmed => f.write_str(
+                "PostgREST did not confirm the rollback of the dry run, so the change may be \
+                 saved (the server needs db-tx-end = commit-allow-override)",
             ),
         }
     }
@@ -146,7 +150,7 @@ impl std::error::Error for Error {
             Error::Serialize(e) => Some(e.as_ref()),
             Error::Deserialize(e) => Some(e),
             Error::AccessToken(e) => Some(e.as_ref()),
-            Error::DryRunCommitted => None,
+            Error::DryRunUnconfirmed => None,
         }
     }
 }

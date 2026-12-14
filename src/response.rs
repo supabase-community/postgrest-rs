@@ -36,7 +36,11 @@ impl Response {
     /// repeated header, or a value with other bytes, use
     /// [`Response::into_reqwest`].
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.inner.headers().get(name)?.to_str().ok()
+        decode::header(self.inner.headers(), name)
+    }
+
+    pub(crate) fn headers(&self) -> &reqwest::header::HeaderMap {
+        self.inner.headers()
     }
 
     /// The total number of rows, from the `Content-Range` header (`0-24/3573`
