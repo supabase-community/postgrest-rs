@@ -142,6 +142,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Error::code()` returns the PostgreSQL or PostgREST error code, and the
+  `codes` module names the common ones, such as `codes::UNIQUE_VIOLATION`
+  and `codes::NOT_ONE_ROW`
+  ([#185](https://github.com/supabase-community/postgrest-rs/issues/185)):
+  `error.code() == Some(codes::UNIQUE_VIOLATION)`.
 - Typed requests and responses with serde: `insert`, `upsert`, `update` and
   `rpc` take any `Serialize` body, and `execute::<T>()` deserializes the
   result ([#35](https://github.com/supabase-community/postgrest-rs/issues/35),

@@ -194,6 +194,18 @@ let countries: Vec<Country> = decoder.decode(&response)?;
 `postgrest::Error::Api`, with PostgREST's `code`, `message`, `details` and
 `hint`. Use `send()` to get the response as it is, whatever its status.
 
+`error.code()` returns the PostgreSQL or PostgREST code, and
+`postgrest::codes` names the common ones:
+
+```rust
+use postgrest::codes;
+
+match client.from("users").insert(&user).execute::<()>().await {
+    Err(error) if error.code() == Some(codes::UNIQUE_VIOLATION) => println!("taken"),
+    result => result?,
+}
+```
+
 Check out the [API docs](https://docs.rs/postgrest) for more info!
 
 ## Features
