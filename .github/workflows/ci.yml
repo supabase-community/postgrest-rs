@@ -35,23 +35,11 @@ jobs:
       - name: Check with no default features
         run: cargo check --all-targets --no-default-features
 
-  # `include` in Cargo.toml lists what the package holds. The dry run
-  # builds the crate from the package alone, so it fails when `include`
-  # leaves out a file the build needs.
-  package:
-    name: Package
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
+      # `include` in Cargo.toml lists what the package holds. The dry run
+      # builds the crate from the package alone, so it fails when `include`
+      # leaves out a file the build needs. It reuses the builds above.
       - name: Package dry run
-        run: cargo publish --dry-run --locked
+        run: cargo publish --dry-run --locked --all-features
 
   deny:
     name: cargo-deny

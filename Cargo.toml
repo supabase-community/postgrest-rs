@@ -8,7 +8,7 @@ readme = "README.md"
 license = "Apache-2.0 OR MIT"
 keywords = ["postgres", "postgrest", "rest", "api"]
 categories = ["database", "api-bindings", "web-programming::http-client"]
-# The tests need the PostgREST stack of tests/db, so they are not published.
+# Most tests need the PostgREST stack of tests/db, so the tests are not published.
 include = ["src/**", "examples/**", "README.md", "CHANGELOG.md", "LICENSE-*"]
 edition = "2024"
 rust-version = "1.85"
