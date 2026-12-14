@@ -104,6 +104,7 @@ async fn upsert() -> Result<(), Box<dyn Error>> {
             r#"[{"username": "dragarcia", "status": "OFFLINE"},
                 {"username": "supabot2", "status": "ONLINE"}]"#,
         )
+        .select("*")
         .execute_raw()
         .await?;
     let body = resp.text().await?;
@@ -122,6 +123,7 @@ async fn upsert_existing() -> Result<(), Box<dyn Error>> {
         .from("users")
         .upsert_raw(r#"{"username": "dragarcia", "status": "ONLINE"}"#)
         .on_conflict("username")
+        .select("*")
         .execute_raw()
         .await?;
     let body = resp.text().await?;
@@ -139,6 +141,7 @@ async fn upsert_nonexisting() -> Result<(), Box<dyn Error>> {
     let resp = client
         .from("users")
         .upsert_raw(r#"{"username": "supabot3", "status": "ONLINE"}"#)
+        .select("*")
         .execute_raw()
         .await?;
     let body = resp.text().await?;
@@ -157,6 +160,7 @@ async fn update() -> Result<(), Box<dyn Error>> {
         .from("users")
         .eq("status", "ONLINE")
         .update_raw(r#"{"status": "ONLINE"}"#)
+        .select("*")
         .execute_raw()
         .await?;
     let status = resp.status();
@@ -180,7 +184,7 @@ async fn delete() -> Result<(), Box<dyn Error>> {
         .await?;
     let status = resp.status();
 
-    assert_eq!(status, 200);
+    assert_eq!(status, 204);
 
     Ok(())
 }
@@ -261,6 +265,7 @@ async fn insert_with_count_keeps_representation() -> Result<(), Box<dyn Error>> 
         .from("messages")
         .insert_raw(r#"[{"message": "counted", "channel_id": 1, "username": "kiwicopple"}]"#)
         .exact_count()
+        .select("*")
         .execute_raw()
         .await?;
     assert_eq!(resp.status(), 201);
@@ -321,7 +326,7 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
         .exact_count()
         .execute_raw()
         .await?;
-    assert_eq!(update.status(), 200, "update");
+    assert_eq!(update.status(), 204, "update");
     assert_eq!(update.count(), Some(0));
 
     let delete = client
@@ -331,7 +336,7 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
         .exact_count()
         .execute_raw()
         .await?;
-    assert_eq!(delete.status(), 200, "delete");
+    assert_eq!(delete.status(), 204, "delete");
     assert_eq!(delete.count(), Some(0));
 
     Ok(())

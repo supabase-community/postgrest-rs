@@ -70,6 +70,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns `PostgrestError::Serialize` naming the `_raw` method to use. `Builder::build()` returns a
   `Result`. `Builder::rpc()` and `From<serde_json::Error> for PostgrestError`
   are removed.
+- An insert, upsert, update or delete returns no rows unless you chain
+  `select(columns)`, as in the other Supabase SDKs
+  ([#137](https://github.com/supabase-community/postgrest-rs/issues/137)).
+  1.x always asked for the written rows (`Prefer: return=representation`).
+  Without `select`, PostgREST's default applies: no body, which
+  `execute::<()>()` reads. A count, such as `exact_count()`, no longer
+  brings the rows with it.
+
+  | 1.x | 2.0 |
+  | --- | --- |
+  | `insert(..).execute()` returning rows | `insert(..).select("*").execute()` |
+  | `delete().execute()` returning rows | `delete().select("*").execute()` |
 - Ordering takes `OrderOptions`
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)):
   `order("name", OrderOptions::default().descending().nulls_last())`
@@ -105,8 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ignore_duplicates()` for upserts, `default_to_null(false)` for inserts
   that leave columns out (PostgREST 11+), and
   `returning(Returning::Minimal | HeadersOnly)` for writes that need no
-  body. An insert, upsert, update or delete still returns the written rows
-  by default.
+  body.
 - `head()` sends a read as a `HEAD` request. `execute_with_count()` and
   `Response::count()` read the total of `Content-Range`, so
   `exact_count().head().execute_with_count::<()>()` gets a count without rows

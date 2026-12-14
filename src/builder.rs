@@ -159,9 +159,10 @@ impl Prefer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Returning {
-    /// The written rows (`Prefer: return=representation`), the default.
+    /// The written rows (`Prefer: return=representation`), as
+    /// [`Builder::select`] asks for on a write.
     Representation,
-    /// No body (`Prefer: return=minimal`).
+    /// No body (`Prefer: return=minimal`), PostgREST's default.
     Minimal,
     /// No body, but the `Location` header of an inserted row
     /// (`Prefer: return=headers-only`).
@@ -429,6 +430,11 @@ impl Builder {
     }
 
     /// Performs horizontal filtering with SELECT.
+    ///
+    /// On an insert, upsert, update or delete, `select` also asks PostgREST
+    /// for the written rows, with these columns
+    /// (`Prefer: return=representation`). Without it, a write returns no
+    /// rows: read its result with `execute::<()>()`.
     ///
     /// # Note
     ///
@@ -975,6 +981,8 @@ impl Builder {
     /// Performs an INSERT of a serializable `body` into the table: one row,
     /// or a slice or `Vec` of rows.
     ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
+    ///
     /// # Example
     ///
     /// ```
@@ -1026,6 +1034,8 @@ impl Builder {
 
     /// Performs an upsert of a serializable `body` into the table: the rows
     /// that conflict with an existing row update it. See [`Builder::insert`].
+    ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
     ///
     /// A conflicting row is updated. To keep the existing row instead, add
     /// [`Builder::ignore_duplicates`].
@@ -1148,9 +1158,9 @@ impl Builder {
         self
     }
 
-    /// Sets what an insert, upsert, update or delete returns. The default is
-    /// the written rows. With [`Returning::Minimal`], read the result with
-    /// `execute::<()>()`.
+    /// Sets what an insert, upsert, update or delete returns, in place of
+    /// what [`Builder::select`] asks for. Without either, PostgREST's default
+    /// applies: no body.
     ///
     /// # Example
     ///
@@ -1158,14 +1168,15 @@ impl Builder {
     /// use postgrest::{Postgrest, Returning};
     /// use serde_json::json;
     ///
-    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let resp = client
     ///     .from("users")
     ///     .insert(&json!({ "username": "soedirgo" }))
-    ///     .returning(Returning::Minimal)
-    ///     .execute::<()>()
+    ///     .returning(Returning::HeadersOnly)
+    ///     .execute_raw()
     ///     .await?;
+    /// let location = resp.header("location");
     /// # Ok(())
     /// # }
     /// ```
@@ -1208,6 +1219,8 @@ impl Builder {
 
     /// Performs an UPDATE using a serializable `body` on the table.
     ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
+    ///
     /// # Example
     ///
     /// ```
@@ -1249,6 +1262,8 @@ impl Builder {
 
     /// Performs a DELETE on the table.
     ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
+    ///
     /// # Example
     ///
     /// ```
@@ -1265,14 +1280,10 @@ impl Builder {
         self.mutation(Method::DELETE, None)
     }
 
-    /// Sets the method of a write, which returns the written rows unless
-    /// [`Builder::returning`] says otherwise.
-    /// Clears the `columns` param of an earlier write.
+    /// Sets the method of a write. Clears the `columns` param of an earlier
+    /// write.
     fn mutation(mut self, method: Method, resolution: Option<&'static str>) -> Self {
         self.method = method;
-        self.prefer
-            .return_
-            .get_or_insert(Returning::Representation.prefer());
         self.prefer.resolution = resolution;
         self.queries.retain(|(key, _)| key != "columns");
         self
@@ -1382,6 +1393,13 @@ impl Builder {
                 "Content-Profile"
             };
             self.headers.insert_user(key, &schema);
+        }
+        if !is_read && !self.rpc && self.query_mut("select").is_some() {
+            // A select on a write asks for the written rows. Without one,
+            // PostgREST's default (no rows) applies.
+            self.prefer
+                .return_
+                .get_or_insert(Returning::Representation.prefer());
         }
         if let Some(prefer) = self.prefer.header_value(is_read, self.can_limit()) {
             self.headers.map.insert("Prefer", prefer);
@@ -2019,7 +2037,7 @@ mod tests {
     fn upsert_assert_prefer_header() {
         assert_eq!(
             sent_prefer(table_builder().upsert_raw("ignored")).unwrap(),
-            "return=representation,resolution=merge-duplicates"
+            "resolution=merge-duplicates"
         );
     }
 
@@ -2032,13 +2050,10 @@ mod tests {
     fn count_keeps_write_prefer_parts_in_any_order() {
         type Step = fn(Builder) -> Builder;
         let writes: [(Step, &str); 4] = [
-            (|b| b.insert_raw("{}"), "return=representation"),
-            (
-                |b| b.upsert_raw("{}"),
-                "return=representation,resolution=merge-duplicates",
-            ),
-            (|b| b.update_raw("{}"), "return=representation"),
-            (Builder::delete, "return=representation"),
+            (|b| b.insert_raw("{}"), ""),
+            (|b| b.upsert_raw("{}"), "resolution=merge-duplicates,"),
+            (|b| b.update_raw("{}"), ""),
+            (Builder::delete, ""),
         ];
         let counts: [(Step, &str); 3] = [
             (Builder::exact_count, "count=exact"),
@@ -2048,7 +2063,7 @@ mod tests {
 
         for (write, write_parts) in writes {
             for (count, count_part) in counts {
-                let expected = format!("{write_parts},{count_part}");
+                let expected = format!("{write_parts}{count_part}");
                 let write_then_count = sent_prefer(count(write(table_builder())));
                 let count_then_write = sent_prefer(write(count(table_builder())));
                 assert_eq!(write_then_count.as_deref(), Some(&*expected));
@@ -2082,11 +2097,11 @@ mod tests {
         let delete = table_builder().max_affected(3).delete();
         assert_eq!(
             sent_prefer(delete).unwrap(),
-            "return=representation,handling=strict,max-affected=3"
+            "handling=strict,max-affected=3"
         );
         assert_eq!(sent_prefer(table_builder().max_affected(3)), None);
         let insert = table_builder().insert_raw("{}").max_affected(3);
-        assert_eq!(sent_prefer(insert).unwrap(), "return=representation");
+        assert_eq!(sent_prefer(insert), None);
     }
 
     #[test]
@@ -2108,7 +2123,7 @@ mod tests {
             .default_to_null(false)
             .default_to_null(true)
             .insert_raw("{}");
-        assert_eq!(sent_prefer(builder).unwrap(), "return=representation");
+        assert_eq!(sent_prefer(builder), None);
     }
 
     #[test]
@@ -2131,7 +2146,7 @@ mod tests {
 
     #[test]
     fn ignore_duplicates_is_kept_by_upsert_only() {
-        let ignore = "return=representation,resolution=ignore-duplicates";
+        let ignore = "resolution=ignore-duplicates";
         let upsert = |b: Builder| b.upsert_raw("{}");
         assert_eq!(
             sent_prefer(upsert(table_builder().ignore_duplicates())).unwrap(),
@@ -2142,9 +2157,9 @@ mod tests {
             ignore
         );
         let insert_after = upsert(table_builder()).ignore_duplicates().insert_raw("{}");
-        assert_eq!(sent_prefer(insert_after).unwrap(), "return=representation");
+        assert_eq!(sent_prefer(insert_after), None);
         let insert_before = table_builder().insert_raw("{}").ignore_duplicates();
-        assert_eq!(sent_prefer(insert_before).unwrap(), "return=representation");
+        assert_eq!(sent_prefer(insert_before), None);
     }
 
     #[test]
@@ -2175,10 +2190,7 @@ mod tests {
             Builder::delete,
         ];
         for write in writes {
-            assert_eq!(
-                sent_prefer(write(table_builder().upsert_raw("{}"))).unwrap(),
-                "return=representation"
-            );
+            assert_eq!(sent_prefer(write(table_builder().upsert_raw("{}"))), None);
         }
     }
 

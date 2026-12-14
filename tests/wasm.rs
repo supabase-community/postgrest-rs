@@ -61,14 +61,15 @@ async fn insert_typed_body() {
             channel_id: 1,
             username: "kiwicopple",
         })
+        .select("*")
         .execute()
         .await
         .unwrap();
-    let _: Vec<Message> = client
+    client
         .from("messages")
         .eq("message", "sent from wasm")
         .delete()
-        .execute()
+        .execute::<()>()
         .await
         .unwrap();
 

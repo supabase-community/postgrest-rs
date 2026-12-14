@@ -57,6 +57,7 @@ async fn write_other_schema() -> Result<(), Box<dyn Error>> {
         .from("users")
         .update_raw("{\"status\": \"OFFLINE\"}")
         .eq("username", "supabot")
+        .select("*")
         .execute_raw()
         .await?;
     let other_body = other_resp.text().await?;

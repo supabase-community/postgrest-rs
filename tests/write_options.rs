@@ -9,7 +9,7 @@ mod common;
 use common::{REST_URL, postgrest_major};
 use postgrest::{Postgrest, PostgrestError, Returning};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[derive(Debug, Deserialize, PartialEq)]
 struct User {
@@ -37,6 +37,7 @@ async fn ignore_duplicates_keeps_the_existing_row() -> Result<(), PostgrestError
     let _: Vec<User> = client
         .from("users")
         .insert(&json!({"username": username, "status": "OFFLINE"}))
+        .select("*")
         .execute()
         .await?;
 
@@ -44,6 +45,7 @@ async fn ignore_duplicates_keeps_the_existing_row() -> Result<(), PostgrestError
         .from("users")
         .upsert(&json!([{"username": username, "status": "ONLINE"}]))
         .ignore_duplicates()
+        .select("*")
         .execute()
         .await?;
     let user: User = client
@@ -147,6 +149,7 @@ async fn max_affected_rolls_back_a_larger_change() -> Result<(), PostgrestError>
             {"username": format!("{prefix}1"), "status": "OFFLINE"},
             {"username": format!("{prefix}2"), "status": "OFFLINE"},
         ]))
+        .select("*")
         .execute()
         .await?;
 
@@ -155,6 +158,7 @@ async fn max_affected_rolls_back_a_larger_change() -> Result<(), PostgrestError>
         .like("username", format!("{prefix}%"))
         .update(&json!({"status": "ONLINE"}))
         .max_affected(1)
+        .select("*")
         .execute::<Vec<User>>()
         .await;
     let enough: Vec<User> = client
@@ -162,6 +166,7 @@ async fn max_affected_rolls_back_a_larger_change() -> Result<(), PostgrestError>
         .like("username", format!("{prefix}%"))
         .delete()
         .max_affected(2)
+        .select("*")
         .execute()
         .await?;
     delete_users(prefix).await?;
@@ -172,5 +177,62 @@ async fn max_affected_rolls_back_a_larger_change() -> Result<(), PostgrestError>
     );
     let statuses: Vec<_> = enough.iter().map(|user| user.status.as_deref()).collect();
     assert_eq!(statuses, [Some("OFFLINE"), Some("OFFLINE")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_write_without_select_returns_no_rows() -> Result<(), Box<dyn std::error::Error>> {
+    let prefix = "no-select-";
+    delete_users(prefix).await?;
+
+    let resp = Postgrest::new(REST_URL)
+        .from("users")
+        .insert(&json!({"username": format!("{prefix}1")}))
+        .execute_raw()
+        .await?;
+    let status = resp.status();
+    let body = resp.text().await?;
+    delete_users(prefix).await?;
+
+    assert_eq!((status, body.as_str()), (201, ""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn select_on_a_write_returns_the_selected_columns() -> Result<(), PostgrestError> {
+    let prefix = "select-after-write-";
+    let username = format!("{prefix}1");
+    delete_users(prefix).await?;
+
+    let rows: Vec<Value> = Postgrest::new(REST_URL)
+        .from("users")
+        .insert(&json!({"username": username, "status": "ONLINE"}))
+        .select("username")
+        .execute()
+        .await?;
+    delete_users(prefix).await?;
+
+    assert_eq!(rows, [json!({"username": username})]);
+    Ok(())
+}
+
+/// Counting does not ask for the written rows (database.mutate.count).
+#[tokio::test]
+async fn count_on_a_write_returns_no_rows() -> Result<(), PostgrestError> {
+    let prefix = "count-write-";
+    delete_users(prefix).await?;
+
+    let ((), count) = Postgrest::new(REST_URL)
+        .from("users")
+        .insert(&json!([
+            {"username": format!("{prefix}1")},
+            {"username": format!("{prefix}2")},
+        ]))
+        .exact_count()
+        .execute_with_count()
+        .await?;
+    delete_users(prefix).await?;
+
+    assert_eq!(count, Some(2));
     Ok(())
 }

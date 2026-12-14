@@ -81,6 +81,7 @@ fn insert_with_another_client() {
             channel_id: 1,
             username: "kiwicopple",
         })
+        .select("*")
         .into_http()
         .unwrap();
     let inserted: Vec<Message> = decoder.decode(&send(request)).unwrap();
