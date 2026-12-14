@@ -551,3 +551,20 @@ async fn rpc_with_get_takes_filters_and_counts() -> Result<(), Box<dyn Error>> {
     assert_eq!(total, Some(2));
     Ok(())
 }
+
+#[tokio::test]
+async fn not_negates_a_filter() -> Result<(), Box<dyn Error>> {
+    let rows: Vec<Value> = Postgrest::new(REST_URL)
+        .from("users")
+        .select("username")
+        .not("username", "eq", "supabot")
+        .execute()
+        .await?;
+
+    assert!(!rows.is_empty());
+    assert!(
+        rows.iter().all(|row| row["username"] != "supabot"),
+        "{rows:?}"
+    );
+    Ok(())
+}

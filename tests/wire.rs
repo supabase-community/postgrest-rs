@@ -174,12 +174,20 @@ async fn limit_sets_the_limit() {
     assert_query(&request, &[("limit", "3")]);
 }
 
+/// The same argument order as `filter(column, operator, value)`.
+#[tokio::test]
+async fn not_takes_column_operator_value() {
+    let request = sent(|client| client.from("users").not("status", "in", "(ONLINE,AWAY)")).await;
+
+    assert_query(&request, &[("status", "not.in.(ONLINE,AWAY)")]);
+}
+
 #[tokio::test]
 async fn filters_build_the_query() {
     let request = sent(|client| {
         client
             .from("users")
-            .not("eq", "status", "OFFLINE")
+            .not("status", "eq", "OFFLINE")
             .and("age.gte.18,age.lte.65")
             .or("id.eq.1,id.eq.2")
             .eq("name", "a&b=c")

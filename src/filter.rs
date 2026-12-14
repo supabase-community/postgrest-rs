@@ -85,7 +85,9 @@ impl Builder {
             .fold(self, |builder, (column, value)| builder.eq(column, value))
     }
 
-    /// Finds all rows which doesn't satisfy the filter.
+    /// Finds the rows that do not match the filter: sends
+    /// `column=not.operator.value`. The arguments are those of
+    /// [`filter`](Builder::filter), in the same order.
     ///
     /// # Example
     ///
@@ -95,20 +97,20 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .not("eq", "name", "New Zealand")
+    ///     .not("name", "eq", "New Zealand")
     ///     .select("*")
     ///     .execute()
     ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
-    pub fn not<T, U, V>(self, operator: T, column: U, filter: V) -> Self
+    pub fn not<T, U, V>(self, column: T, operator: U, value: V) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
         V: AsRef<str>,
     {
-        self.filter(column, format!("not.{}", operator.as_ref()), filter)
+        self.filter(column, format!("not.{}", operator.as_ref()), value)
     }
 
     /// Finds all rows satisfying all of the filters.
