@@ -1335,16 +1335,21 @@ impl Builder {
         T: Serialize + ?Sized,
     {
         let body = serde_json::to_string(body).and_then(|json| {
-            // A `&str` body is serialized as a JSON string, which is not a row
-            // or a set of parameters. It is almost always a JSON text that was
-            // meant for a `_raw` method, as in 1.x.
-            if json.starts_with('"') {
-                Err(serde::ser::Error::custom(
-                    "the body is a string, not rows or parameters; \
+            // Rows and parameters are a JSON object or array. PostgREST takes
+            // any other body as no rows and answers with a success, so
+            // without this check the write would do nothing and report no
+            // error.
+            match json.as_bytes().first() {
+                Some(b'{' | b'[') => Ok(json),
+                // A `&str` is serialized as a JSON string: almost always a
+                // JSON text meant for a `_raw` method, as in 1.x.
+                Some(b'"') => Err(serde::ser::Error::custom(
+                    "the body is a string, not an object or an array of rows or parameters; \
                      for a JSON text, use insert_raw, upsert_raw, update_raw or rpc_raw",
-                ))
-            } else {
-                Ok(json)
+                )),
+                _ => Err(serde::ser::Error::custom(
+                    "the body is not an object or an array of rows or parameters",
+                )),
             }
         });
         self.body = Some(body.map_err(Arc::new));
@@ -1416,7 +1421,8 @@ impl Builder {
     ///
     /// An escape hatch to the underlying `reqwest` request, for example to
     /// set a per-request timeout: see [`postgrest::reqwest`](crate::reqwest). Returns
-    /// [`Error::Serialize`] if a typed body cannot be serialized.
+    /// [`Error::Serialize`] if a typed body cannot be serialized, or is not
+    /// a JSON object or array.
     pub fn build(mut self) -> crate::Result<RequestBuilder> {
         let is_read = self.is_read();
         let mut body = self
@@ -1486,10 +1492,10 @@ impl Builder {
     ///
     /// A typed body (from [`Builder::insert`], [`Builder::update`],
     /// [`Builder::upsert`] or [`Postgrest::rpc`](crate::Postgrest::rpc)) that
-    /// cannot be serialized is [`Error::Serialize`], and nothing is
-    /// sent. A non-success status code (4xx or 5xx) is an error:
-    /// [`Error::Api`] with PostgREST's `code`, `message`, `details`
-    /// and `hint` (see [`Error::api`]). For a body that is not JSON,
+    /// cannot be serialized, or is not a JSON object or array, is
+    /// [`Error::Serialize`], and nothing is sent. A non-success status
+    /// code (4xx or 5xx) is an error: [`Error::Api`] with PostgREST's
+    /// `code`, `message`, `details` and `hint` (see [`Error::api`]). For a body that is not JSON,
     /// such as [`Builder::csv`], use [`Builder::execute_raw`].
     ///
     /// # Example
@@ -1601,7 +1607,7 @@ impl Builder {
     /// as the API key, there.
     ///
     /// Returns [`Error::Serialize`] if a typed body cannot be
-    /// serialized, and [`Error::Request`] for an invalid header or
+    /// serialized or is not a JSON object or array, and [`Error::Request`] for an invalid header or
     /// URL.
     ///
     /// # Example

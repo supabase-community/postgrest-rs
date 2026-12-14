@@ -76,9 +76,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A body that cannot be serialized is `Error::Serialize` from
   `execute()`, so the chain no longer needs `?`. A 1.x call that still passes
   a JSON string to `insert`, `upsert`, `update` or `rpc` compiles, but
-  returns `Error::Serialize` naming the `_raw` method to use. `Builder::build()` returns a
-  `Result`. `Builder::rpc()` and `From<serde_json::Error> for Error`
-  are removed.
+  returns `Error::Serialize` naming the `_raw` method to use. Any other
+  typed body that is not a JSON object or array, such as `None` or a
+  number, is `Error::Serialize` too: PostgREST answers it with a success
+  and writes nothing
+  ([#148](https://github.com/supabase-community/postgrest-rs/issues/148)).
+  `Builder::build()` returns a `Result`. `Builder::rpc()` and
+  `From<serde_json::Error> for Error` are removed.
 - An insert, upsert, update or delete returns no rows unless you chain
   `select(columns)`, as in the other Supabase SDKs
   ([#137](https://github.com/supabase-community/postgrest-rs/issues/137)).

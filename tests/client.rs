@@ -627,11 +627,13 @@ async fn rpc_get_with_a_null_argument_falls_back_to_post() -> Result<(), Box<dyn
 /// only the count.
 #[tokio::test]
 async fn rpc_head_that_falls_back_to_post_returns_only_the_count() -> Result<(), Box<dyn Error>> {
-    let client = Postgrest::new(REST_URL);
     // Only seed users that no test writes, so a parallel write cannot change
     // the count between the two requests.
     let seed = ["supabot", "awailas", "dragarcia"];
-    let ((), online) = client
+    // One client per request. PostgREST v10 answers a `HEAD` without
+    // `Content-Length` and then closes the connection, so a second request
+    // on the same pooled connection can fail with `IncompleteMessage`.
+    let ((), online) = Postgrest::new(REST_URL)
         .from("users")
         .eq("status", "ONLINE")
         .in_("username", seed)
@@ -640,7 +642,7 @@ async fn rpc_head_that_falls_back_to_post_returns_only_the_count() -> Result<(),
         .execute_with_count()
         .await?;
 
-    let ((), total) = client
+    let ((), total) = Postgrest::new(REST_URL)
         .rpc("users_with_status", &json!({"statuses": ["ONLINE"]}))
         .in_("username", seed)
         .exact_count()
@@ -704,5 +706,22 @@ async fn limit_and_range_take_u64() -> Result<(), Box<dyn Error>> {
         .execute()
         .await?;
     assert_eq!(one.len(), 1);
+    Ok(())
+}
+
+/// Why the client checks the body: PostgREST takes a body that is not an
+/// object or an array as no rows, and answers with a success.
+#[tokio::test]
+async fn postgrest_writes_no_rows_for_a_scalar_body() -> Result<(), Box<dyn Error>> {
+    for body in [r#""[{\"username\": \"json-text\"}]""#, "null", "42", "true"] {
+        let rows: Vec<Value> = Postgrest::new(REST_URL)
+            .from("users")
+            .insert_raw(body)
+            .select("username")
+            .execute()
+            .await?;
+
+        assert_eq!(rows, Vec::<Value>::new(), "{body}");
+    }
     Ok(())
 }

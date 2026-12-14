@@ -15,8 +15,8 @@ pub enum Error {
     Request(RequestError),
     /// PostgREST returned a non-success status code.
     Api(Box<ApiError>),
-    /// A typed request body could not be serialized to JSON. The error is
-    /// shared, because a cloned [`Builder`](crate::Builder) holds it too.
+    /// A typed request body could not be serialized to JSON, or is not a
+    /// JSON object or array (rows or parameters). The error is shared, because a cloned [`Builder`](crate::Builder) holds it too.
     Serialize(Arc<serde_json::Error>),
     /// The response body could not be deserialized into the target type.
     Deserialize(serde_json::Error),

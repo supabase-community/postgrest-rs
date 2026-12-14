@@ -614,6 +614,24 @@ async fn a_string_body_is_an_error() {
     }
 }
 
+/// PostgREST takes a body that is not an object or an array as no rows,
+/// and answers with a success.
+#[tokio::test]
+async fn a_scalar_body_is_an_error() {
+    for make in [
+        |c: Postgrest| c.from("users").insert(&None::<serde_json::Value>),
+        |c: Postgrest| c.from("users").upsert(&42),
+        |c: Postgrest| c.from("users").update(&true),
+        |c: Postgrest| c.rpc("add", &()),
+    ] {
+        let result = make(Postgrest::new("http://localhost:1")).build();
+        let Err(postgrest::Error::Serialize(error)) = result else {
+            panic!("expected a serialization error, got {result:?}");
+        };
+        assert!(error.to_string().contains("object or an array"), "{error}");
+    }
+}
+
 #[tokio::test]
 async fn delete_drops_an_earlier_body() {
     let request = sent(|client| client.from("users").insert_raw("{}").delete()).await;
