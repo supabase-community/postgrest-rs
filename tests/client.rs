@@ -95,14 +95,28 @@ async fn insert() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Writes the `users` row `username`, `OFFLINE` and with no `data`.
+///
+/// The write tests run in parallel, so each one writes only rows of its own:
+/// two tests that lock the same rows in another order deadlock (`40P01`).
+/// They also never write `ONLINE`, which
+/// `rpc_head_that_falls_back_to_post_returns_only_the_count` counts twice.
+async fn with_user(username: &str) -> postgrest::Result<()> {
+    Postgrest::new(REST_URL)
+        .from("users")
+        .upsert(&json!({"username": username, "status": "OFFLINE", "data": null}))
+        .execute::<()>()
+        .await
+}
+
 #[tokio::test]
 async fn upsert() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let resp = client
         .from("users")
         .upsert_raw(
-            r#"[{"username": "dragarcia", "status": "OFFLINE"},
-                {"username": "supabot2", "status": "ONLINE"}]"#,
+            r#"[{"username": "client-upsert-1", "status": "OFFLINE"},
+                {"username": "client-upsert-2", "status": "OFFLINE"}]"#,
         )
         .select("*")
         .execute_raw()
@@ -110,8 +124,8 @@ async fn upsert() -> Result<(), Box<dyn Error>> {
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
 
-    assert_eq!(body[0]["username"], "dragarcia");
-    assert_eq!(body[1]["username"], "supabot2");
+    assert_eq!(body[0]["username"], "client-upsert-1");
+    assert_eq!(body[1]["username"], "client-upsert-2");
 
     Ok(())
 }
@@ -119,9 +133,11 @@ async fn upsert() -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 async fn upsert_existing() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
+    let username = "client-upsert-existing";
+    with_user(username).await?;
     let resp = client
         .from("users")
-        .upsert_raw(r#"{"username": "dragarcia", "status": "ONLINE"}"#)
+        .upsert(&json!({"username": username, "data": {"upserted": true}}))
         .on_conflict("username")
         .select("*")
         .execute_raw()
@@ -129,8 +145,10 @@ async fn upsert_existing() -> Result<(), Box<dyn Error>> {
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
 
-    assert_eq!(body[0]["username"], "dragarcia");
-    assert_eq!(body[0]["status"], "ONLINE");
+    assert_eq!(body[0]["username"], username);
+    assert_eq!(body[0]["data"], json!({"upserted": true}));
+    // The upsert updated the existing row, and kept its other columns.
+    assert_eq!(body[0]["status"], "OFFLINE");
 
     Ok(())
 }
@@ -138,17 +156,24 @@ async fn upsert_existing() -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 async fn upsert_nonexisting() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
+    let username = "client-upsert-new";
+    client
+        .from("users")
+        .eq("username", username)
+        .delete()
+        .execute::<()>()
+        .await?;
     let resp = client
         .from("users")
-        .upsert_raw(r#"{"username": "supabot3", "status": "ONLINE"}"#)
+        .upsert(&json!({"username": username, "status": "OFFLINE"}))
         .select("*")
         .execute_raw()
         .await?;
     let body = resp.text().await?;
     let body = serde_json::from_str::<Value>(&body)?;
 
-    assert_eq!(body[0]["username"], "supabot3");
-    assert_eq!(body[0]["status"], "ONLINE");
+    assert_eq!(body[0]["username"], username);
+    assert_eq!(body[0]["status"], "OFFLINE");
 
     Ok(())
 }
@@ -156,10 +181,12 @@ async fn upsert_nonexisting() -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 async fn update() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
+    let username = "client-update";
+    with_user(username).await?;
     let resp = client
         .from("users")
-        .eq("status", "ONLINE")
-        .update_raw(r#"{"status": "ONLINE"}"#)
+        .eq("username", username)
+        .update_raw(r#"{"data": {"updated": true}}"#)
         .select("*")
         .execute_raw()
         .await?;
@@ -168,7 +195,7 @@ async fn update() -> Result<(), Box<dyn Error>> {
     let body = serde_json::from_str::<Value>(&body)?;
 
     assert_eq!(status, 200);
-    assert_eq!(body[0]["status"], "ONLINE");
+    assert_eq!(body[0]["data"], json!({"updated": true}));
 
     Ok(())
 }
@@ -396,7 +423,7 @@ async fn invalid_auth_token_is_an_execute_error() {
 async fn in_filter_with_reserved_characters() -> Result<(), Box<dyn Error>> {
     const QUOTED_USER: &str = r#"say "hi" \there"#;
     let client = Postgrest::new(REST_URL);
-    let row = serde_json::json!([{ "username": QUOTED_USER, "status": "ONLINE" }]);
+    let row = serde_json::json!([{ "username": QUOTED_USER, "status": "OFFLINE" }]);
     let upsert = client
         .from("users")
         .upsert_raw(row.to_string())
