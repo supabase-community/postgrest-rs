@@ -100,6 +100,7 @@
 #![warn(missing_docs)]
 
 mod builder;
+mod client_info;
 mod decode;
 mod error;
 mod filter;
@@ -205,10 +206,12 @@ impl Postgrest {
     where
         T: Into<String>,
     {
+        let mut headers = Headers::default();
+        headers.map.insert("X-Client-Info", client_info::value());
         Postgrest {
             url: url.into(),
             schema: None,
-            headers: Headers::default(),
+            headers,
             client,
         }
     }
@@ -454,6 +457,13 @@ mod tests {
             .url()
             .as_str()
             .to_owned()
+    }
+
+    #[test]
+    fn into_http_carries_the_client_info() {
+        let (request, _) = Postgrest::new(REST_URL).from("users").into_http().unwrap();
+        let value = request.headers()["x-client-info"].to_str().unwrap();
+        assert!(value.starts_with("postgrest-rs/"), "{value}");
     }
 
     #[test]
