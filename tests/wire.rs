@@ -196,6 +196,7 @@ async fn filters_build_the_query() {
             .contains("tags", "{a,b}")
             .contained_by("tags", "{a}")
             .range_lt("range", "[1,2)")
+            .range_lt("day", "[2024-01-01,2024-02-01)")
             .range_gt("range", "(3,4]")
             .range_gte("range", "[5,6]")
             .range_lte("range", "(7,8)")
@@ -239,6 +240,7 @@ async fn filters_build_the_query() {
             ("tags", "cs.{a,b}"),
             ("tags", "cd.{a}"),
             ("range", "sl.[1,2)"),
+            ("day", "sl.[2024-01-01,2024-02-01)"),
             ("range", "sr.(3,4]"),
             ("range", "nxl.[5,6]"),
             ("range", "nxr.(7,8)"),

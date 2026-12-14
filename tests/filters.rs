@@ -15,7 +15,8 @@ struct User {
     username: String,
 }
 
-/// The usernames that `filter` keeps, in order.
+/// The usernames that `filter` keeps, in order. Each assertion uses a value
+/// for which a swapped operator keeps other rows.
 async fn usernames(filter: impl FnOnce(Builder) -> Builder) -> Vec<String> {
     let users = Postgrest::new(REST_URL)
         .from("users")
@@ -30,7 +31,7 @@ const AT_20: [&str; 2] = ["dragarcia", "ihave.special,c:haracter(s)"];
 #[tokio::test]
 async fn range_filters_take_any_range_literal() {
     assert_eq!(
-        usernames(|b| b.range_lt("age_range", "[20,25)")).await,
+        usernames(|b| b.range_lt("age_range", "[20,30)")).await,
         ["supabot"]
     );
     assert_eq!(
@@ -60,15 +61,15 @@ async fn range_adjacent_uses_the_given_bounds() {
 #[tokio::test]
 async fn contains_contained_by_and_overlaps() {
     assert_eq!(
-        usernames(|b| b.contains("age_range", "[31,32)")).await,
+        usernames(|b| b.contains("age_range", "[26,32)")).await,
         ["awailas", "kiwicopple"]
     );
     assert_eq!(
-        usernames(|b| b.contained_by("age_range", "[0,10)")).await,
-        ["supabot"]
+        usernames(|b| b.contained_by("age_range", "[0,30)")).await,
+        [AT_20[0], AT_20[1], "supabot"]
     );
     assert_eq!(
-        usernames(|b| b.overlaps("age_range", "[29,30)")).await,
+        usernames(|b| b.overlaps("age_range", "[29,40)")).await,
         ["awailas", AT_20[0], AT_20[1], "kiwicopple"]
     );
 }
@@ -76,9 +77,10 @@ async fn contains_contained_by_and_overlaps() {
 #[tokio::test]
 async fn text_search_types() {
     let search = |query, options| usernames(move |b| b.text_search("catchphrase", query, options));
+    // to_tsquery reads `|` as or; plainto_tsquery would not.
     assert_eq!(
-        search("fat & cat", TextSearchOptions::default()).await,
-        ["supabot"]
+        search("fat | bat", TextSearchOptions::default()).await,
+        ["awailas", AT_20[0], AT_20[1], "kiwicopple", "supabot"]
     );
     assert_eq!(
         search("fat cat", TextSearchOptions::default().plain()).await,
