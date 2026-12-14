@@ -15,6 +15,7 @@ use crate::Builder;
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[must_use]
 pub struct TextSearchOptions {
     /// The PostgREST operator of the parser, such as `wfts`.
     operator: &'static str,
@@ -108,7 +109,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .filter("status", "isdistinct", "ONLINE");
@@ -135,7 +136,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .match_([("status", "ONLINE"), ("username", "supabot")]);
@@ -557,7 +558,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client.from("users").contains("age_range", "[26,27)");
+    /// let query = client.from("users").contains("age_range", "[26,27)");
     /// ```
     pub fn contains<T, U>(self, column: T, value: U) -> Self
     where
@@ -577,7 +578,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client.from("users").contained_by("age_range", "[0,10)");
+    /// let query = client.from("users").contained_by("age_range", "[0,10)");
     /// ```
     pub fn contained_by<T, U>(self, column: T, value: U) -> Self
     where
@@ -596,7 +597,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client.from("users").overlaps("age_range", "[29,30)");
+    /// let query = client.from("users").overlaps("age_range", "[29,30)");
     /// ```
     pub fn overlaps<T, U>(self, column: T, value: U) -> Self
     where
@@ -616,7 +617,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client.from("users").range_lt("age_range", "[20,25)");
+    /// let query = client.from("users").range_lt("age_range", "[20,25)");
     /// ```
     pub fn range_lt<T, U>(self, column: T, range: U) -> Self
     where
@@ -676,7 +677,7 @@ impl Builder {
     /// use postgrest::{Postgrest, TextSearchOptions};
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client.from("users").text_search(
+    /// let query = client.from("users").text_search(
     ///     "catchphrase",
     ///     "fat -cat",
     ///     TextSearchOptions::default().websearch().config("english"),

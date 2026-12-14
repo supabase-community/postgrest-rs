@@ -145,6 +145,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   client passed to `with_client`
   ([#146](https://github.com/supabase-community/postgrest-rs/issues/146)).
 - `Debug` for `Postgrest` and `Builder`.
+- `Postgrest`, `Builder`, `OrderOptions`, `ExplainOptions` and
+  `TextSearchOptions` are `#[must_use]`, so a dropped builder, such as a
+  `client.schema("private");` whose result is lost, is a warning
+  ([#145](https://github.com/supabase-community/postgrest-rs/issues/145)).
 - `Postgrest::with_client()` sends requests with your own `reqwest::Client`,
   for timeouts, proxies, TLS roots or a shared connection pool
   ([#86](https://github.com/supabase-community/postgrest-rs/issues/86)).
