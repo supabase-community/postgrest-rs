@@ -236,8 +236,8 @@ async fn maybe_single_delete_of_many_rows_rolls_back() -> Result<(), Box<dyn std
 /// `status_list()` returns one `user_status[]`: one row, whose JSON is an
 /// array. The row count comes from `Content-Range`, not from the body.
 #[tokio::test]
-async fn maybe_single_on_a_function_that_returns_one_array_is_that_array()
--> Result<(), PostgrestError> {
+async fn maybe_single_on_a_function_that_returns_one_array_is_that_array() -> postgrest::Result<()>
+{
     let client = Postgrest::new(REST_URL);
     let expected = Some(vec!["ONLINE".to_owned(), "OFFLINE".to_owned()]);
 
@@ -272,13 +272,16 @@ async fn maybe_single_on_a_function_with_many_rows_is_an_error() {
     let error = api_error(result);
     assert_eq!(
         (error.status, error.code.as_deref()),
-        (406, Some("PGRST116"))
+        (
+            postgrest::http::StatusCode::NOT_ACCEPTABLE,
+            Some("PGRST116")
+        )
     );
 }
 
 /// A `HEAD` response has no body: `Content-Range` tells the row count.
 #[tokio::test]
-async fn maybe_single_head_counts_the_rows_from_the_headers() -> Result<(), PostgrestError> {
+async fn maybe_single_head_counts_the_rows_from_the_headers() -> postgrest::Result<()> {
     let one: Option<Value> = user_named("supabot").head().execute().await?;
     assert_eq!(one, None);
 
@@ -292,7 +295,10 @@ async fn maybe_single_head_counts_the_rows_from_the_headers() -> Result<(), Post
     let error = api_error(many);
     assert_eq!(
         (error.status, error.code.as_deref()),
-        (406, Some("PGRST116"))
+        (
+            postgrest::http::StatusCode::NOT_ACCEPTABLE,
+            Some("PGRST116")
+        )
     );
     Ok(())
 }

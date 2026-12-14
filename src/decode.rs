@@ -193,7 +193,10 @@ fn more_than_one_row() -> Error {
         "message": "Cannot coerce the result to a single JSON object",
         "details": "The result contains more than one row",
     });
-    Error::Api(Box::new(ApiError::new(StatusCode::NOT_ACCEPTABLE, body.to_string())))
+    Error::Api(Box::new(ApiError::new(
+        StatusCode::NOT_ACCEPTABLE,
+        body.to_string(),
+    )))
 }
 
 #[cfg(test)]
