@@ -50,6 +50,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The breaking-deps step reads the commit messages of the PR.
+          fetch-depth: 0
 
       # Compares this crate's public API with the last version on crates.io,
       # and fails if the change needs a bigger version bump than the one in
@@ -58,6 +61,12 @@ jobs:
       - uses: obi1kenobi/cargo-semver-checks-action@v2
         with:
           feature-group: all-features
+
+      # Covers the dependency types that cargo-semver-checks does not see.
+      - name: Check that a public dependency major bump is marked breaking
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 .github/scripts/check_breaking_deps.py
 
   msrv:
     name: MSRV

@@ -100,16 +100,16 @@ pub use error::{ApiError, PostgrestError, RequestError};
 /// The `http` version of [`Builder::into_http`] and [`Decoder`], to send
 /// requests with another HTTP client.
 ///
-/// Unlike [`reqwest`], these types are part of this crate's API: a move to a
-/// new `http` major version is a major release of this crate.
+/// These types are part of this crate's API: a move to a new `http` major
+/// version is a major release of this crate.
 pub use http;
 /// The `reqwest` version this crate uses, to build the client for
 /// [`Postgrest::with_client`] without a version mismatch.
 ///
 /// reqwest types appear only in escape hatches: [`Postgrest::with_client`],
 /// [`Builder::build`], [`Response::into_reqwest`] and
-/// [`RequestError::as_reqwest`]. They do not follow this crate's semver: a
-/// minor release of this crate can move to a new reqwest major version.
+/// [`RequestError::as_reqwest`]. A move to a new reqwest major version is a
+/// major release of this crate.
 pub use reqwest;
 use reqwest::Client;
 pub use response::Response;

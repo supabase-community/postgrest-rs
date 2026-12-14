@@ -63,6 +63,12 @@ next version, and groups them in the changelog as set in `release-plz.toml`:
   the [MSRV policy](README.md#minimum-supported-rust-version).
 - `fix: ...` a bug fix (patch release).
 - A breaking change gets a `!` (`feat!: ...`) or a `BREAKING CHANGE:` footer.
+  A move to a new major version of `reqwest`, `http`, `serde` or `serde_json`
+  is breaking too: their types are part of this crate's API. cargo-semver-checks
+  does not see that change, so the `semver` CI job fails a PR that makes it
+  unless a commit and the PR title are marked breaking
+  (`.github/scripts/check_breaking_deps.py`). The title matters for a squash
+  merge.
 - `test:`, `ci:`, `refactor:` and `chore:` commits do not show up in the
   changelog.
 
