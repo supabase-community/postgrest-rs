@@ -142,6 +142,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `explain()` docs name the error of a server without
+  `db-plan-enabled`: `406` with `PGRST107`
+  ([#190](https://github.com/supabase-community/postgrest-rs/issues/190)).
 - Typed requests and responses with serde: `insert`, `upsert`, `update` and
   `rpc` take any `Serialize` body, and `execute::<T>()` deserializes the
   result ([#35](https://github.com/supabase-community/postgrest-rs/issues/35),
