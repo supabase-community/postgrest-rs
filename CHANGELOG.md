@@ -206,6 +206,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `strip_nulls()` leaves out the `null` fields of JSON results
   (`nulls=stripped`, PostgREST 11.2+)
   ([#152](https://github.com/supabase-community/postgrest-rs/issues/152)).
+- The filters of the Supabase registry that had no method
+  ([#151](https://github.com/supabase-community/postgrest-rs/issues/151)):
+  `like_all`, `like_any`, `ilike_all` and `ilike_any` (PostgREST 11+),
+  `regex` and `regex_icase`, `is_distinct` (PostgREST 11+), `not_in`, which
+  quotes its values as `in_` does, and `referenced_or(table, filters)` for
+  the rows of an embedded table.
 - `max_affected(n)` makes an update or delete that would change more than
   `n` rows fail and change nothing (PostgREST 13+)
   ([#96](https://github.com/supabase-community/postgrest-rs/issues/96)).

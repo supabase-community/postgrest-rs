@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use crate::Builder;
+use crate::{Builder, builder::param_key};
 
 /// Options for [`Builder::text_search`]: the function that parses the query,
 /// and the text search configuration.
@@ -67,17 +67,56 @@ impl TextSearchOptions {
     }
 }
 
-/// Appends one value of a PostgREST list, such as `in.(a,b)`, to `out`. A
-/// value with a reserved character, or an empty value, goes in double
-/// quotes, with `"` and `\` escaped by a backslash.
+/// Whether `value` must go in double quotes in a PostgREST list: it is empty,
+/// or it has a reserved character or whitespace.
+fn needs_quotes(value: &str) -> bool {
+    value.is_empty()
+        || value.contains(|c: char| matches!(c, ',' | '(' | ')' | '"' | '\\') || c.is_whitespace())
+}
+
+/// Appends one value of a PostgREST list, such as `in.(a,b)`, to `out`, in
+/// double quotes when [`needs_quotes`] says so.
 fn push_list_value(out: &mut String, value: &str) {
-    let needs_quotes = value.is_empty()
-        || value.contains(|c: char| matches!(c, ',' | '(' | ')' | '"' | '\\') || c.is_whitespace());
-    if needs_quotes {
+    if needs_quotes(value) {
         push_quoted(out, value);
     } else {
         out.push_str(value);
     }
+}
+
+/// Appends one element of a PostgreSQL array literal, such as `{a,b}`, to
+/// `out`. Besides the list rules, `{`, `}` and an unquoted `NULL` have a
+/// meaning there, so they go in quotes too.
+fn push_array_value(out: &mut String, value: &str) {
+    if needs_quotes(value) || value.contains(['{', '}']) || value.eq_ignore_ascii_case("null") {
+        push_quoted(out, value);
+    } else {
+        out.push_str(value);
+    }
+}
+
+/// `prefix`, then `values` separated by commas, each written by `push`, then
+/// `close`: for example `in.(a,b)`.
+fn join_values<I, V>(prefix: &str, values: I, close: char, push: fn(&mut String, &str)) -> String
+where
+    I: IntoIterator<Item = V>,
+    V: AsRef<str>,
+{
+    let mut out = String::from(prefix);
+    for (i, value) in values.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push(&mut out, value.as_ref());
+    }
+    out.push(close);
+    out
+}
+
+/// A pattern of [`Builder::like`] and its kin: PostgREST reads `*` as the
+/// SQL `%`, which a URL would otherwise have to escape.
+fn like_pattern(pattern: &str) -> String {
+    pattern.replace('%', "*")
 }
 
 /// Appends `value` to `out` in double quotes, with `"` and `\\` escaped by a
@@ -94,8 +133,8 @@ pub(crate) fn push_quoted(out: &mut String, value: &str) {
 }
 
 impl Builder {
-    /// Filters on `column` with any PostgREST `operator`, such as
-    /// `isdistinct` or `imatch`: sends `column=operator.value`. `value` is
+    /// Filters on `column` with any PostgREST `operator`, such as `eq` or
+    /// `isdistinct`: sends `column=operator.value`. `value` is
     /// sent as it is, and PostgREST checks the operator, so an operator
     /// without its own method here still works. The operator methods, such
     /// as [`eq`](Builder::eq), are shorthands for this one.
@@ -236,12 +275,36 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn or<T>(mut self, filters: T) -> Self
+    pub fn or<T>(self, filters: T) -> Self
     where
         T: AsRef<str>,
     {
-        self.queries
-            .push(("or".to_string(), format!("({})", filters.as_ref())));
+        self.referenced_or("", filters)
+    }
+
+    /// Keeps the rows of the referenced (embedded) `table` that satisfy at
+    /// least one of the filters, like [`Builder::or`] for the main table. The
+    /// main rows stay, with fewer embedded rows. An empty `table` means the
+    /// main table, as `or` does.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("countries")
+    ///     .select("name, cities(name)")
+    ///     .referenced_or("cities", "name.eq.Paris,population.gt.1000000");
+    /// ```
+    pub fn referenced_or<T, U>(mut self, table: T, filters: U) -> Self
+    where
+        T: AsRef<str>,
+        U: AsRef<str>,
+    {
+        let key = param_key(Some(table.as_ref()), "or").into_owned();
+        self.queries.push((key, format!("({})", filters.as_ref())));
         self
     }
 
@@ -431,8 +494,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        let pattern = pattern.as_ref().replace('%', "*");
-        self.filter(column, "like", pattern)
+        self.filter(column, "like", like_pattern(pattern.as_ref()))
     }
 
     /// Finds all rows whose value in the stated `column` matches the supplied
@@ -465,8 +527,129 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        let pattern = pattern.as_ref().replace('%', "*");
-        self.filter(column, "ilike", pattern)
+        self.filter(column, "ilike", like_pattern(pattern.as_ref()))
+    }
+
+    /// Finds the rows whose value in `column` matches every pattern of
+    /// `patterns` (case sensitive), as [`like`](Builder::like) does for one.
+    /// Patterns with a reserved character, such as `,`, go in quotes. With no
+    /// patterns, as in SQL, `like_all` keeps every row and
+    /// [`like_any`](Builder::like_any) none. Needs PostgREST 11.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("countries").like_all("name", ["%United%", "%s"]);
+    /// ```
+    pub fn like_all<T, U, V>(self, column: T, patterns: U) -> Self
+    where
+        T: AsRef<str>,
+        U: IntoIterator<Item = V>,
+        V: AsRef<str>,
+    {
+        self.pattern_quantifier(column, "like(all)", patterns)
+    }
+
+    /// Finds the rows whose value in `column` matches at least one pattern
+    /// of `patterns` (case sensitive). See [`like_all`](Builder::like_all).
+    pub fn like_any<T, U, V>(self, column: T, patterns: U) -> Self
+    where
+        T: AsRef<str>,
+        U: IntoIterator<Item = V>,
+        V: AsRef<str>,
+    {
+        self.pattern_quantifier(column, "like(any)", patterns)
+    }
+
+    /// Finds the rows whose value in `column` matches every pattern of
+    /// `patterns` (case insensitive). See [`like_all`](Builder::like_all).
+    pub fn ilike_all<T, U, V>(self, column: T, patterns: U) -> Self
+    where
+        T: AsRef<str>,
+        U: IntoIterator<Item = V>,
+        V: AsRef<str>,
+    {
+        self.pattern_quantifier(column, "ilike(all)", patterns)
+    }
+
+    /// Finds the rows whose value in `column` matches at least one pattern
+    /// of `patterns` (case insensitive). See [`like_all`](Builder::like_all).
+    pub fn ilike_any<T, U, V>(self, column: T, patterns: U) -> Self
+    where
+        T: AsRef<str>,
+        U: IntoIterator<Item = V>,
+        V: AsRef<str>,
+    {
+        self.pattern_quantifier(column, "ilike(any)", patterns)
+    }
+
+    /// Sends `column=operator.{patterns}`, with the patterns in a PostgreSQL
+    /// array literal.
+    fn pattern_quantifier<T, U, V>(mut self, column: T, operator: &str, patterns: U) -> Self
+    where
+        T: AsRef<str>,
+        U: IntoIterator<Item = V>,
+        V: AsRef<str>,
+    {
+        let patterns = patterns
+            .into_iter()
+            .map(|pattern| like_pattern(pattern.as_ref()));
+        let value = join_values(&format!("{operator}.{{"), patterns, '}', push_array_value);
+        self.queries.push((column.as_ref().into(), value));
+        self
+    }
+
+    /// Finds the rows whose value in `column` matches the POSIX regular
+    /// expression `pattern` (case sensitive, `match`).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("countries").regex("name", "^[A-C]");
+    /// ```
+    pub fn regex<T, U>(self, column: T, pattern: U) -> Self
+    where
+        T: AsRef<str>,
+        U: AsRef<str>,
+    {
+        self.filter(column, "match", pattern)
+    }
+
+    /// Finds the rows whose value in `column` matches the POSIX regular
+    /// expression `pattern`, case insensitive (`imatch`).
+    pub fn regex_icase<T, U>(self, column: T, pattern: U) -> Self
+    where
+        T: AsRef<str>,
+        U: AsRef<str>,
+    {
+        self.filter(column, "imatch", pattern)
+    }
+
+    /// Finds the rows whose value in `column` IS DISTINCT FROM `value`: like
+    /// [`neq`](Builder::neq), but a row with `null` in `column` is kept too.
+    /// `value` is sent as text, so it cannot be SQL `null`: use
+    /// [`not("col", "is", "null")`](Builder::not) for that. Needs PostgREST 11.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("users").is_distinct("status", "ONLINE");
+    /// ```
+    pub fn is_distinct<T, U>(self, column: T, value: U) -> Self
+    where
+        T: AsRef<str>,
+        U: AsRef<str>,
+    {
+        self.filter(column, "isdistinct", value)
     }
 
     /// A check for exact equality (null, true, false), finds all rows whose
@@ -536,14 +719,29 @@ impl Builder {
         U: IntoIterator<Item = V>,
         V: AsRef<str>,
     {
-        let mut list = String::from("in.(");
-        for (i, value) in values.into_iter().enumerate() {
-            if i > 0 {
-                list.push(',');
-            }
-            push_list_value(&mut list, value.as_ref());
-        }
-        list.push(')');
+        let list = join_values("in.(", values, ')', push_list_value);
+        self.queries.push((column.as_ref().into(), list));
+        self
+    }
+
+    /// Finds the rows whose value in `column` is not in `values`: the
+    /// negation of [`in_`](Builder::in_), with the same quoting.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("countries").not_in("name", ["China", "France"]);
+    /// ```
+    pub fn not_in<T, U, V>(mut self, column: T, values: U) -> Self
+    where
+        T: AsRef<str>,
+        U: IntoIterator<Item = V>,
+        V: AsRef<str>,
+    {
+        let list = join_values("not.in.(", values, ')', push_list_value);
         self.queries.push((column.as_ref().into(), list));
         self
     }
