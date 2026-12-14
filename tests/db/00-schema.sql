@@ -61,6 +61,12 @@ RETURNS user_status[] AS $$
   SELECT ARRAY['ONLINE', 'OFFLINE']::user_status[];
 $$ LANGUAGE SQL IMMUTABLE;
 
+-- The value of a request header as PostgREST received it, for header tests
+CREATE FUNCTION public.request_header(name text)
+RETURNS text AS $$
+  SELECT current_setting('request.headers', true)::json->>name;
+$$ LANGUAGE SQL STABLE;
+
 -- SECOND SCHEMA USERS
 CREATE TYPE personal.user_status AS ENUM ('ONLINE', 'OFFLINE');
 CREATE TABLE personal.users(
