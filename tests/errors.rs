@@ -9,7 +9,7 @@ mod common;
 use common::{REST_URL, RLS_TESTER_JWT, api_error};
 use std::error::Error;
 
-use postgrest::{Builder, Postgrest};
+use postgrest::{Builder, Postgrest, codes};
 
 #[tokio::test]
 async fn row_level_security_violation() {
@@ -185,4 +185,54 @@ async fn connection_error_message_is_shown_once() {
         io.map(std::io::Error::kind),
         Some(std::io::ErrorKind::ConnectionRefused)
     );
+}
+
+/// The error code of a failed `execute()`, through `Error::code`.
+async fn code_of(builder: Builder) -> String {
+    let error = builder
+        .execute::<serde_json::Value>()
+        .await
+        .expect_err("the request fails");
+    error.code().expect("an API error has a code").to_owned()
+}
+
+#[tokio::test]
+async fn error_codes_name_the_common_failures() {
+    let client = Postgrest::new(REST_URL);
+    // `supabot` is a seed user, so nothing is written.
+    let duplicate = client
+        .from("users")
+        .insert(&serde_json::json!({"username": "supabot"}));
+    assert_eq!(code_of(duplicate).await, codes::UNIQUE_VIOLATION);
+
+    let no_channel = client.from("messages").insert(&serde_json::json!({
+        "message": "x", "username": "supabot", "channel_id": -1
+    }));
+    assert_eq!(code_of(no_channel).await, codes::FOREIGN_KEY_VIOLATION);
+
+    let no_username = client
+        .from("messages")
+        .insert(&serde_json::json!({"message": "x", "channel_id": 1}));
+    assert_eq!(code_of(no_username).await, codes::NOT_NULL_VIOLATION);
+
+    let denied = client.from("users").auth(RLS_TESTER_JWT).select("username");
+    assert_eq!(code_of(denied).await, codes::INSUFFICIENT_PRIVILEGE);
+
+    let none = client.from("users").eq("username", "nobody").single();
+    assert_eq!(code_of(none).await, codes::NOT_ONE_ROW);
+
+    let past_the_end = client.from("channels").range(100, 109).exact_count();
+    assert_eq!(code_of(past_the_end).await, codes::RANGE_NOT_SATISFIABLE);
+}
+
+/// Only an API error has a code.
+#[tokio::test]
+async fn an_error_without_a_response_has_no_code() {
+    let error = Postgrest::new("http://127.0.0.1:9")
+        .from("users")
+        .retry(false)
+        .execute::<serde_json::Value>()
+        .await
+        .expect_err("nothing listens on port 9");
+    assert_eq!(error.code(), None);
 }

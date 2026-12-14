@@ -100,10 +100,8 @@ impl Error {
     /// # async fn run() {
     /// # let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let result = client.from("users").select("*").single().execute::<serde_json::Value>().await;
-    /// if let Err(error) = &result {
-    ///     if error.api().and_then(|e| e.code.as_deref()) == Some("PGRST116") {
-    ///         println!("no such user");
-    ///     }
+    /// if let Some(error) = result.as_ref().err().and_then(|e| e.api()) {
+    ///     println!("{} {:?}", error.status, error.message);
     /// }
     /// # }
     /// ```
@@ -112,6 +110,29 @@ impl Error {
             Error::Api(error) => Some(error),
             _ => None,
         }
+    }
+
+    /// The PostgreSQL or PostgREST error code, such as `23505` or
+    /// `PGRST116`, if this is [`Error::Api`] and the body has one. Compare
+    /// it with the constants in [`codes`](crate::codes).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::{Postgrest, codes};
+    ///
+    /// # async fn run() {
+    /// # let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let result = client.from("users").eq("username", "supabot").single().execute::<serde_json::Value>().await;
+    /// if let Err(error) = &result {
+    ///     if error.code() == Some(codes::NOT_ONE_ROW) {
+    ///         println!("no such user");
+    ///     }
+    /// }
+    /// # }
+    /// ```
+    pub fn code(&self) -> Option<&str> {
+        self.api()?.code.as_deref()
     }
 }
 
