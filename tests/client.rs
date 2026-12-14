@@ -566,5 +566,27 @@ async fn not_negates_a_filter() -> Result<(), Box<dyn Error>> {
         rows.iter().all(|row| row["username"] != "supabot"),
         "{rows:?}"
     );
+/// Over `GET`, PostgREST reads `eq.supabot` as a filter and the argument is
+/// lost (404, `PGRST202`), so the call falls back to `POST`.
+#[tokio::test]
+async fn rpc_get_with_a_filter_like_argument_falls_back_to_post() -> Result<(), Box<dyn Error>> {
+    let status: Option<String> = Postgrest::new(REST_URL)
+        .rpc("get_status", &json!({"name_param": "eq.supabot"}))
+        .get()
+        .execute()
+        .await?;
+    assert_eq!(status, None);
+    Ok(())
+}
+
+/// A query param cannot carry `null`, so the call falls back to `POST`.
+#[tokio::test]
+async fn rpc_get_with_a_null_argument_falls_back_to_post() -> Result<(), Box<dyn Error>> {
+    let status: Option<String> = Postgrest::new(REST_URL)
+        .rpc("get_status", &json!({"name_param": null}))
+        .get()
+        .execute()
+        .await?;
+    assert_eq!(status, None);
     Ok(())
 }

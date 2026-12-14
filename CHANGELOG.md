@@ -142,10 +142,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `max_affected(n)` makes an update or delete that would change more than
   `n` rows fail and change nothing (PostgREST 13+)
   ([#96](https://github.com/supabase-community/postgrest-rs/issues/96)).
-- `rpc(..).get()` calls a `STABLE` or `IMMUTABLE` function with `GET`,
-  with its params in the query string, so filters, `head()` and counts
-  apply to its result
+- `rpc(..).get()` calls a function with `GET`, with its params in the
+  query string, so filters, `head()` and counts apply to its result
   ([#97](https://github.com/supabase-community/postgrest-rs/issues/97)).
+  As the Supabase rpc spec says, the call stays a `POST` when a param
+  cannot travel in the query string: a `null`, array or object value, a
+  name such as `select` or `limit`, or a value that starts like a filter,
+  such as `eq.x`
+  ([#141](https://github.com/supabase-community/postgrest-rs/issues/141)).
 - `referenced_range(table, low, high)` pages the rows of an embedded table
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)).
 - `into_http()` builds the request as a plain `http::Request`, to send with
