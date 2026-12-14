@@ -136,7 +136,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every request carries `X-Client-Info: postgrest-rs/<version>`, with the
   `platform` and `platform-architecture` when they are known, as every
   Supabase SDK does. A value set with `insert_header("X-Client-Info", ..)`
-  replaces it
+  replaces it. It replaces an `X-Client-Info` in the default headers of a
+  client passed to `with_client`
   ([#146](https://github.com/supabase-community/postgrest-rs/issues/146)).
 - `Debug` for `Postgrest` and `Builder`.
 - `Postgrest::with_client()` sends requests with your own `reqwest::Client`,

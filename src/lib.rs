@@ -188,6 +188,10 @@ impl Postgrest {
     /// as the API key, there. reqwest's default policy does follow one, so
     /// set a policy, as in the example.
     ///
+    /// The `X-Client-Info` header of this crate replaces one in the default
+    /// headers of `client`. To send your own value, use
+    /// [`Postgrest::insert_header`].
+    ///
     /// # Example
     ///
     /// ```

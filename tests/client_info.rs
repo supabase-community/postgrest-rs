@@ -47,3 +47,21 @@ async fn an_application_value_replaces_it() {
 
     assert_eq!(received(client).await.as_deref(), Some("my-app/1.0"));
 }
+
+/// reqwest adds a default header only when the request has none, so the
+/// SDK's value wins over one in the client's default headers.
+#[tokio::test]
+async fn it_replaces_a_client_default_header() {
+    let mut headers = postgrest::reqwest::header::HeaderMap::new();
+    headers.insert("x-client-info", "wrapper/1.0".parse().unwrap());
+    let http = postgrest::reqwest::Client::builder()
+        .default_headers(headers)
+        .build()
+        .unwrap();
+
+    let value = received(Postgrest::with_client(REST_URL, http))
+        .await
+        .expect("the header is sent");
+
+    assert!(value.starts_with("postgrest-rs/"), "{value}");
+}
