@@ -69,6 +69,11 @@ impl Headers {
         }
     }
 
+    /// Sets `Authorization: Bearer <token>`, hidden from `Debug`.
+    pub(crate) fn insert_bearer(&mut self, token: &str) {
+        self.insert_secret("Authorization", &format!("Bearer {token}"));
+    }
+
     fn apply(self, request: RequestBuilder) -> RequestBuilder {
         let request = request.headers(self.map);
         match self.invalid.into_iter().next() {
@@ -454,7 +459,8 @@ impl Builder {
         self
     }
 
-    /// Authenticates the request with JWT.
+    /// Sends `token`, an access token (a JWT), with this request, in
+    /// `Authorization: Bearer <token>`, in place of the client's token.
     ///
     /// If `token` is not a valid header value, [`Builder::execute`] returns
     /// an error.
@@ -480,8 +486,7 @@ impl Builder {
     }
 
     fn with_token(mut self, token: &str) -> Self {
-        self.headers
-            .insert_secret("Authorization", &format!("Bearer {token}"));
+        self.headers.insert_bearer(token);
         self
     }
 

@@ -282,6 +282,41 @@ impl Postgrest {
         self
     }
 
+    /// Returns this client set to send `token`, an access token (a JWT),
+    /// with each request, in `Authorization: Bearer <token>`: a client
+    /// scoped to one user, as the [access_token spec] defines it.
+    ///
+    /// It replaces an `Authorization` header of the client, such as the
+    /// anon key. Other headers, such as `apikey`, stay. The later of `auth`
+    /// and [`Postgrest::access_token`] applies, and [`Builder::auth`] on one
+    /// request takes precedence. The token is not renewed: for a token that
+    /// expires, use [`Postgrest::access_token`]. A clone made before, and
+    /// the builders that already exist, keep their token.
+    ///
+    /// If `token` is not a valid header value, requests from this client
+    /// return an error from [`Builder::execute`].
+    ///
+    /// [access_token spec]: https://github.com/supabase/sdk/blob/main/packages/capability-matrix/specs/database/configuration/access_token.md
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// # let user_jwt = "";
+    /// let client = Postgrest::new("https://your.supabase.endpoint/rest/v1")
+    ///     .insert_header("apikey", "anon-key")
+    ///     .auth(user_jwt);
+    /// ```
+    pub fn auth<T>(mut self, token: T) -> Self
+    where
+        T: AsRef<str>,
+    {
+        self.access_token = None;
+        self.headers.insert_bearer(token.as_ref());
+        self
+    }
+
     /// Returns this client set to get the access token (a JWT) of each
     /// request from `token`, an async callback. The request then runs as the
     /// token's user, under its Row Level Security policies. See the
