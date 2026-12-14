@@ -245,8 +245,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read-only mirror for a while ([#79](https://github.com/supabase-community/postgrest-rs/issues/79)).
 - CI tests against PostgREST v10.1.2, v14.18 and v16.8.
 - The published package holds only the library source, the examples, the
-  README, the CHANGELOG and the licenses, plus the files cargo adds. The crates.io categories are `database`,
-  `api-bindings` and `web-programming::http-client`
+  README, the CHANGELOG and the licenses, plus the files cargo adds. The
+  crates.io categories are `database`, `api-bindings` and
+  `web-programming::http-client`
   ([#150](https://github.com/supabase-community/postgrest-rs/issues/150)).
 - Compile-time tests check that the public types are `Send + Sync` and
   that the futures of `execute`, `execute_with_count`, `execute_raw` and
