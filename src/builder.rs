@@ -634,7 +634,7 @@ impl Builder {
     ///     .select("*")
     ///     .limit(20);
     /// ```
-    pub fn limit(mut self, count: usize) -> Self {
+    pub fn limit(mut self, count: u64) -> Self {
         self.set_query("limit", count.to_string());
         self
     }
@@ -653,7 +653,7 @@ impl Builder {
     ///     .select("name, cities(name)")
     ///     .referenced_limit("cities", 1);
     /// ```
-    pub fn referenced_limit<T>(mut self, table: T, count: usize) -> Self
+    pub fn referenced_limit<T>(mut self, table: T, count: u64) -> Self
     where
         T: AsRef<str>,
     {
@@ -679,7 +679,7 @@ impl Builder {
     ///     .select("*")
     ///     .range(1, 4);
     /// ```
-    pub fn range(mut self, low: usize, high: usize) -> Self {
+    pub fn range(mut self, low: u64, high: u64) -> Self {
         self.set_range(None, low, high);
         self
     }
@@ -701,7 +701,7 @@ impl Builder {
     ///     .select("name, cities(name)")
     ///     .referenced_range("cities", 0, 9);
     /// ```
-    pub fn referenced_range<T>(mut self, table: T, low: usize, high: usize) -> Self
+    pub fn referenced_range<T>(mut self, table: T, low: u64, high: u64) -> Self
     where
         T: AsRef<str>,
     {
@@ -709,7 +709,7 @@ impl Builder {
         self
     }
 
-    fn set_range(&mut self, table: Option<&str>, low: usize, high: usize) {
+    fn set_range(&mut self, table: Option<&str>, low: u64, high: u64) {
         let count = if high < low {
             0
         } else {

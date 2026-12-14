@@ -429,9 +429,9 @@ impl Builder {
     pub fn like<T, U>(self, column: T, pattern: U) -> Self
     where
         T: AsRef<str>,
-        U: Into<String>,
+        U: AsRef<str>,
     {
-        let pattern = pattern.into().replace('%', "*");
+        let pattern = pattern.as_ref().replace('%', "*");
         self.filter(column, "like", pattern)
     }
 
@@ -463,9 +463,9 @@ impl Builder {
     pub fn ilike<T, U>(self, column: T, pattern: U) -> Self
     where
         T: AsRef<str>,
-        U: Into<String>,
+        U: AsRef<str>,
     {
-        let pattern = pattern.into().replace('%', "*");
+        let pattern = pattern.as_ref().replace('%', "*");
         self.filter(column, "ilike", pattern)
     }
 
