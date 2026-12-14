@@ -1533,7 +1533,9 @@ impl Builder {
     /// `http_status_as_error(false)`), so the decoder can read PostgREST's
     /// error. Settings of the `reqwest` client of
     /// [`Postgrest::with_client`](crate::Postgrest::with_client), such as
-    /// its default headers or timeout, do not apply.
+    /// its default headers or timeout, do not apply. Your client must not
+    /// follow a redirect to another origin: it would send the headers, such
+    /// as the API key, there.
     ///
     /// Returns [`PostgrestError::Serialize`] if a typed body cannot be
     /// serialized, and [`PostgrestError::Request`] for an invalid header or
