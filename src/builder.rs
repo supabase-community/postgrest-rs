@@ -29,15 +29,6 @@ pub(crate) struct Headers {
     invalid: Vec<(String, String)>,
 }
 
-impl From<HeaderMap> for Headers {
-    fn from(map: HeaderMap) -> Self {
-        Headers {
-            map,
-            invalid: Vec::new(),
-        }
-    }
-}
-
 // Shows only the names of invalid headers: their values can be tokens.
 impl fmt::Debug for Headers {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -58,6 +49,15 @@ impl Headers {
                 self.map.insert(name, value);
             }
             _ => self.invalid.push((name.to_owned(), value.to_owned())),
+        }
+    }
+
+    /// Like [`Headers::insert_user`], for a value that can be a key or a
+    /// token: it is marked sensitive, so `Debug` does not print it.
+    pub(crate) fn insert_secret(&mut self, name: &str, value: &str) {
+        self.insert_user(name, value);
+        if let Some(value) = self.map.get_mut(name) {
+            value.set_sensitive(true);
         }
     }
 
@@ -424,7 +424,7 @@ impl Builder {
         T: AsRef<str>,
     {
         self.headers
-            .insert_user("Authorization", &format!("Bearer {}", token.as_ref()));
+            .insert_secret("Authorization", &format!("Bearer {}", token.as_ref()));
         self
     }
 
@@ -1697,6 +1697,33 @@ mod tests {
             .schema("bad\nschema")
             .from("table");
         assert!(builder.build().unwrap().build().unwrap_err().is_builder());
+    }
+
+    /// The headers of the request that `builder` builds.
+    fn sent_headers(builder: Builder) -> HeaderMap {
+        builder.build().unwrap().build().unwrap().headers().clone()
+    }
+
+    #[test]
+    fn insert_header_and_auth_values_are_sensitive() {
+        let headers = sent_headers(
+            crate::Postgrest::new(BASE_URL)
+                .insert_header("apikey", "key")
+                .from("table")
+                .auth("token"),
+        );
+        assert!(headers["apikey"].is_sensitive());
+        assert!(headers["authorization"].is_sensitive());
+    }
+
+    #[test]
+    fn schema_header_is_not_sensitive() {
+        let headers = sent_headers(
+            crate::Postgrest::new(BASE_URL)
+                .schema("private")
+                .from("table"),
+        );
+        assert!(!headers["accept-profile"].is_sensitive());
     }
 
     #[test]

@@ -10,6 +10,10 @@ use postgrest::{ApiError, PostgrestError};
 /// The PostgREST of `tests/db/docker-compose.yml`.
 pub const REST_URL: &str = "http://localhost:3000";
 
+/// A JWT for the `rls_tester` role, signed with the `PGRST_JWT_SECRET` of
+/// `tests/db/docker-compose.yml`.
+pub const RLS_TESTER_JWT: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoicmxzX3Rlc3RlciJ9.9pOe3EfQ20tOE7IuGfIeUxB54vBJPRBE4MMROpIVfZU";
+
 /// Returns the PostgREST error of a failed request.
 #[track_caller]
 pub fn api_error<T: Debug>(result: Result<T, PostgrestError>) -> ApiError {
