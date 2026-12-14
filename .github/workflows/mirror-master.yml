@@ -5,8 +5,8 @@ name: Mirror main to master
 # this workflow fast-forwards `master` to `main` on every push to `main`.
 #
 # The `master mirror` ruleset blocks force pushes to `master` and its
-# deletion. Do not add a rule that restricts who can push: the push below uses
-# GITHUB_TOKEN, and such a rule would block it.
+# deletion. Do not add a rule that restricts who can push: the update below
+# uses GITHUB_TOKEN, and such a rule would block it.
 #
 # Remove this workflow one deprecation period after the 2.0.0 release
 # (#79, step 5).
@@ -27,9 +27,13 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     steps:
-      - uses: actions/checkout@v4
-
-      # A plain push (no --force) fails if `master` is not an ancestor of
-      # `main`, so the mirror can never rewrite history.
-      - name: Push main to master
-        run: git push origin "${GITHUB_SHA}:refs/heads/master"
+      # The server checks the fast-forward (force=false): the update fails if
+      # `master` is not an ancestor of `main`, so the mirror never rewrites
+      # history. A `git push` from a shallow checkout cannot do this check,
+      # because it does not have the commit that `master` points to.
+      - name: Fast-forward master to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/heads/master"
+          -f sha="${GITHUB_SHA}" -F force=false
