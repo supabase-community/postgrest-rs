@@ -683,3 +683,26 @@ async fn a_later_on_conflict_replaces_the_earlier_one() -> Result<(), Box<dyn Er
     assert_eq!(rows, [json!({"username": "supabot"})]);
     Ok(())
 }
+
+/// Row numbers are `u64`, the type of the counts, on every target.
+#[tokio::test]
+async fn limit_and_range_take_u64() -> Result<(), Box<dyn Error>> {
+    let (first, rows_per_page): (u64, u64) = (1, 2);
+    let page: Vec<Value> = Postgrest::new(REST_URL)
+        .from("users")
+        .select("username")
+        .order("username", OrderOptions::default())
+        .range(first, first + rows_per_page - 1)
+        .execute()
+        .await?;
+    assert_eq!(page.len() as u64, rows_per_page);
+
+    let one: Vec<Value> = Postgrest::new(REST_URL)
+        .from("users")
+        .select("username")
+        .limit(rows_per_page - 1)
+        .execute()
+        .await?;
+    assert_eq!(one.len(), 1);
+    Ok(())
+}

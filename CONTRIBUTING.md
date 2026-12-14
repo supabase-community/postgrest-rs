@@ -49,6 +49,11 @@ checks every target and runs the unit tests and doctests. It resolves
 dependencies with `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback` and pins
 the dev-dependencies that do not build there; see the job for the commands.
 
+Public arguments follow one rule: a string that the builder stores as it is
+(a URL, a schema, `select` columns, a raw body) is `impl Into<String>`, and a
+string that it only reads or formats (a column, a filter value) is
+`impl AsRef<str>`. A number of rows is a `u64`, the type of the counts.
+
 Every public item needs a doc comment (`#![warn(missing_docs)]`). A new or
 changed builder method needs a test in `tests/wire.rs` that checks the request
 it sends.
