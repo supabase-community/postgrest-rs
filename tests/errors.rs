@@ -6,12 +6,8 @@
 
 mod common;
 
-use common::{REST_URL, api_error};
+use common::{REST_URL, RLS_TESTER_JWT, api_error};
 use postgrest::{Builder, Postgrest};
-
-/// A JWT for the `rls_tester` role, signed with the `PGRST_JWT_SECRET` of
-/// `tests/db/docker-compose.yml`.
-const RLS_TESTER_JWT: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoicmxzX3Rlc3RlciJ9.9pOe3EfQ20tOE7IuGfIeUxB54vBJPRBE4MMROpIVfZU";
 
 #[tokio::test]
 async fn row_level_security_violation() {

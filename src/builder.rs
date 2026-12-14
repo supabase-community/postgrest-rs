@@ -29,15 +29,6 @@ pub(crate) struct Headers {
     invalid: Vec<(String, String)>,
 }
 
-impl From<HeaderMap> for Headers {
-    fn from(map: HeaderMap) -> Self {
-        Headers {
-            map,
-            invalid: Vec::new(),
-        }
-    }
-}
-
 // Shows only the names of invalid headers: their values can be tokens.
 impl fmt::Debug for Headers {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -50,11 +41,13 @@ impl fmt::Debug for Headers {
 }
 
 impl Headers {
-    /// Inserts a header given as user strings.
+    /// Inserts a header given as user strings. The value is marked
+    /// sensitive, so `Debug` does not print it: it can be a key or a token.
     pub(crate) fn insert_user(&mut self, name: &str, value: &str) {
         self.invalid.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
         match (HeaderName::try_from(name), HeaderValue::try_from(value)) {
-            (Ok(name), Ok(value)) => {
+            (Ok(name), Ok(mut value)) => {
+                value.set_sensitive(true);
                 self.map.insert(name, value);
             }
             _ => self.invalid.push((name.to_owned(), value.to_owned())),

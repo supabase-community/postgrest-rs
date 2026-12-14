@@ -152,6 +152,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An invalid header value in `auth()`, `insert_header()` or `schema()` is an
   error from `execute()` instead of a panic, and `Debug` does not print it
   ([#76](https://github.com/supabase-community/postgrest-rs/issues/76)).
+- `Debug` for `Postgrest` and `Builder` no longer prints the values of the
+  headers from `insert_header()` and `auth()`, such as the API key or the
+  user's JWT. It prints `Sensitive` instead
+  ([#133](https://github.com/supabase-community/postgrest-rs/issues/133)).
 - `in_()` quotes values that contain `,`, `(`, `)`, `"`, `\` or whitespace
   ([#77](https://github.com/supabase-community/postgrest-rs/issues/77)).
 - A trailing slash on the base URL no longer gives `//` in the request URL
