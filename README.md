@@ -122,9 +122,9 @@ let countries: Vec<Country> = client
     .contains("languages", "{en,de}")
     .contained_by("languages", "{en,de,fr}")
     .overlaps("population_range", "[100,500)")
-    .range_lt("population_range", "[100,500)")       // ...and range operations!
-    .range_gt("population_range", "[100,500)")       // Find out more about the filters at:
-    .range_gte("population_range", "[100,500)")      // https://postgrest.org/en/stable/api.html#operators
+    .range_lt("population_range", "[100,500)")        // ...and range operations!
+    .range_gt("population_range", "[100,500)")        // Find out more about the filters at:
+    .range_gte("population_range", "[100,500)")       // https://postgrest.org/en/stable/api.html#operators
     .range_lte("population_range", "[100,500)")
     .range_adjacent("population_range", "[100,500)")
     .select("*")

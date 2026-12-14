@@ -58,7 +58,7 @@ impl TextSearchOptions {
     }
 
     /// The PostgREST operator, with the configuration: `wfts(english)`.
-    fn operator(&self) -> Cow<'static, str> {
+    fn filter_operator(&self) -> Cow<'static, str> {
         match &self.config {
             Some(config) => format!("{}({config})", self.operator).into(),
             None => self.operator.into(),
@@ -567,8 +567,9 @@ impl Builder {
         self.filter(column, "cs", value)
     }
 
-    /// Finds the rows whose array, range or `jsonb` value in `column` has
-    /// every element in `value` (`cd`).
+    /// Finds the rows where every element of the array, range or `jsonb`
+    /// value in `column` is in `value` (`cd`): the column value is a subset
+    /// of `value`.
     ///
     /// # Example
     ///
@@ -686,6 +687,6 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, options.operator(), query)
+        self.filter(column, options.filter_operator(), query)
     }
 }
