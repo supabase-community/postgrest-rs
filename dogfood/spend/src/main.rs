@@ -53,9 +53,9 @@ enum Cmd {
         min: Option<Decimal>,
         #[arg(long)]
         merchant: Option<String>,
-        #[arg(long, default_value_t = 1)]
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
         page: u64,
-        #[arg(long, default_value_t = 10)]
+        #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..))]
         per_page: u64,
     },
     /// Show one expense.
@@ -154,7 +154,7 @@ struct NewExpense<'a> {
     spent_on: NaiveDate,
     amount: Decimal,
     category: Category,
-    merchant_id: i64,
+    merchant_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<&'a str>,
     tags: &'a [String],
@@ -329,7 +329,7 @@ async fn main() -> anyhow::Result<()> {
                 spent_on: date.unwrap_or_else(|| Utc::now().date_naive()),
                 amount,
                 category,
-                merchant_id,
+                merchant_id: Some(merchant_id),
                 note: note.as_deref(),
                 tags: &tags,
             };
@@ -534,32 +534,29 @@ async fn main() -> anyhow::Result<()> {
             let rows: Vec<CsvRow> = reader.deserialize().collect::<Result<_, _>>()?;
 
             // Resolve every merchant in two requests: create missing ones, then read ids.
+            // A dry run creates none, so its new merchants have no id yet.
             let mut names: Vec<&str> = rows.iter().map(|r| r.merchant.as_str()).collect();
             names.sort();
             names.dedup();
-            let new: Vec<serde_json::Value> = names
-                .iter()
-                .map(|n| serde_json::json!({ "name": n }))
-                .collect();
-            db.from("merchants")
-                .upsert(&new)
-                .on_conflict("name")
-                .ignore_duplicates()
-                .execute::<()>()
-                .await?;
+            if !dry_run {
+                let new: Vec<serde_json::Value> = names
+                    .iter()
+                    .map(|n| serde_json::json!({ "name": n }))
+                    .collect();
+                db.from("merchants")
+                    .upsert(&new)
+                    .on_conflict("name")
+                    .ignore_duplicates()
+                    .execute::<()>()
+                    .await?;
+            }
             let merchants: Vec<Merchant> = db
                 .from("merchants")
                 .select("id,name")
                 .in_("name", &names)
                 .execute()
                 .await?;
-            let id_of = |name: &str| {
-                merchants
-                    .iter()
-                    .find(|m| m.name == name)
-                    .map(|m| m.id)
-                    .unwrap()
-            };
+            let id_of = |name: &str| merchants.iter().find(|m| m.name == name).map(|m| m.id);
 
             let tags: Vec<Vec<String>> = rows
                 .iter()

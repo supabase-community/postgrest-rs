@@ -149,6 +149,46 @@ fn a_dry_run_import_saves_nothing() {
     assert!(spend(&user, &["count"]).ends_with(&format!("sees {rows} expenses\n")));
 }
 
+/// Whether PostgREST has a merchant of this name. Merchants are public, so
+/// the anonymous role can read them.
+fn merchant_exists(name: &str) -> bool {
+    let url = std::env::var("SPEND_URL").unwrap_or_else(|_| "http://localhost:3100".into());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let found: Vec<serde_json::Value> = runtime
+        .block_on(
+            postgrest::Postgrest::new(url)
+                .from("merchants")
+                .select("id")
+                .eq("name", name)
+                .execute(),
+        )
+        .unwrap();
+    !found.is_empty()
+}
+
+#[test]
+fn a_dry_run_import_creates_no_merchants() {
+    let user = new_user("dry");
+    let merchant = new_user("Kiosk");
+    let file = std::env::temp_dir().join(format!("{merchant}.csv"));
+    std::fs::write(
+        &file,
+        format!("external_id,date,amount,category,merchant,note,tags\nk-1,2026-12-10,2.50,food,{merchant},,\n"),
+    )
+    .unwrap();
+
+    let dry = spend(&user, &["import", file.to_str().unwrap(), "--dry-run"]);
+    assert!(dry.starts_with("would import 1 rows"), "{dry}");
+    assert!(
+        !merchant_exists(&merchant),
+        "the dry run created {merchant}"
+    );
+
+    spend(&user, &["import", file.to_str().unwrap()]);
+    assert!(merchant_exists(&merchant));
+    std::fs::remove_file(file).unwrap();
+}
+
 /// A negative amount breaks a check constraint: the whole import fails.
 #[test]
 fn an_import_with_a_bad_row_saves_nothing() {
@@ -202,4 +242,16 @@ fn concurrent_creates_resolve_to_one_merchant() {
         ids.iter().all(|id| *id == ids[0] && id.starts_with("Ok(")),
         "{out}"
     );
+}
+
+#[test]
+fn list_rejects_page_zero() {
+    let user = new_user("zero");
+    for flag in ["--page", "--per-page"] {
+        let error = spend_fails(&user, &["list", flag, "0"]);
+        assert!(
+            error.contains(&format!("invalid value '0' for '{flag}")),
+            "{error}"
+        );
+    }
 }
