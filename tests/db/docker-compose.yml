@@ -10,6 +10,9 @@ services:
       PGRST_DB_SCHEMA: public, personal
       PGRST_DB_ANON_ROLE: postgres
       PGRST_DB_PLAN_ENABLED: "true"
+      # Lets `dry_run()` (Prefer: tx=rollback) roll back. The default,
+      # `commit`, ignores it and commits.
+      PGRST_DB_TX_END: commit-allow-override
       # Signs the JWT in tests/common/mod.rs. Test-only, not a secret.
       PGRST_JWT_SECRET: postgrest-rs-test-secret-at-least-32-characters
     depends_on:

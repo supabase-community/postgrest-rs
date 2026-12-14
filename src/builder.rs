@@ -12,7 +12,9 @@ use serde::{
 };
 use serde_json::{Map, Value};
 
-use crate::{Decoder, Error, Response, access_token::AccessToken, filter::push_quoted};
+use crate::{
+    Decoder, Error, Response, access_token::AccessToken, decode::rolled_back, filter::push_quoted,
+};
 use reqwest::{
     Client, Method, RequestBuilder,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -20,6 +22,9 @@ use reqwest::{
 
 /// The `Accept` type for one JSON object instead of an array.
 const OBJECT_JSON: &str = "application/vnd.pgrst.object+json";
+const JSON: &str = "application/json";
+const ARRAY_JSON_WITHOUT_NULLS: &str = "application/vnd.pgrst.array+json;nulls=stripped";
+const OBJECT_JSON_WITHOUT_NULLS: &str = "application/vnd.pgrst.object+json;nulls=stripped";
 
 /// Request headers, plus the headers given with an invalid name or value.
 /// An invalid header becomes a request error in [`Headers::apply`] instead
@@ -93,6 +98,8 @@ pub struct Builder {
     body: Option<Result<String, Arc<serde_json::Error>>>,
     /// Set by `maybe_single`: `execute` reads "no row" as JSON `null`.
     maybe_single: bool,
+    /// Set by `strip_nulls`: `build` asks for the JSON shape without nulls.
+    strip_nulls: bool,
     /// Set by `head`: `build` sends a read as `HEAD`.
     head: bool,
     /// Set by `Postgrest::rpc`.
@@ -120,10 +127,12 @@ struct Prefer {
     count: Option<&'static str>,
     /// Set by `max_affected`; sent with `handling=strict`.
     max_affected: Option<u64>,
+    /// Set by `dry_run`.
+    tx_rollback: bool,
 }
 
 impl Prefer {
-    /// The header value. A read sends only the count part, and only a
+    /// The header value. A read sends only the count and tx parts, and only a
     /// request that can `limit` changes sends `max_affected`. A write with
     /// `select_rows` (a `select` on a table write) asks for the written rows,
     /// unless `return_` says otherwise; without either, PostgREST's default
@@ -148,10 +157,11 @@ impl Prefer {
             ("count", self.count),
             ("handling", max_affected.map(|_| "strict")),
             ("max-affected", max_affected_text.as_deref()),
+            ("tx", self.tx_rollback.then_some("rollback")),
         ];
         let mut value = String::new();
         for (key, part) in parts {
-            if is_read && key != "count" {
+            if is_read && !matches!(key, "count" | "tx") {
                 continue;
             }
             if let Some(part) = part {
@@ -409,6 +419,7 @@ impl Builder {
             prefer: Prefer::default(),
             body: None,
             maybe_single: false,
+            strip_nulls: false,
             head: false,
             rpc: false,
             access_token: None,
@@ -917,6 +928,63 @@ impl Builder {
     pub fn maybe_single(mut self) -> Self {
         self.set_accept(HeaderValue::from_static("application/json"));
         self.maybe_single = true;
+        self
+    }
+
+    /// Runs the request and rolls it back (`Prefer: tx=rollback`): the
+    /// response is what the request would return, with the database's
+    /// constraints, triggers and row level security applied, but nothing is
+    /// saved. Only this request is rolled back.
+    ///
+    /// The server must allow it with `db-tx-end = commit-allow-override`
+    /// (or `rollback-allow-override`). PostgREST's default, `commit`, ignores
+    /// the preference and commits. PostgREST lists `tx=rollback` in the
+    /// `Preference-Applied` header only when it rolled back, so without it
+    /// [`Builder::execute`] and [`Builder::execute_raw`] return
+    /// [`Error::DryRunCommitted`]: the change was saved.
+    /// [`Builder::send`] returns the response as it is.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// # async fn run() -> postgrest::Result<()> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// // The row that would be inserted; nothing is saved.
+    /// let rows: Vec<serde_json::Value> = client
+    ///     .from("countries")
+    ///     .insert(&json!({"name": "France"}))
+    ///     .select("*")
+    ///     .dry_run()
+    ///     .execute()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn dry_run(mut self) -> Self {
+        self.prefer.tx_rollback = true;
+        self
+    }
+
+    /// Leaves out the fields whose value is `null` from the JSON objects of
+    /// the response (`Accept: application/vnd.pgrst.array+json;nulls=stripped`,
+    /// or the `object` form with [`Builder::single`]). Needs PostgREST 11.2.
+    ///
+    /// It applies to JSON results only: with [`Builder::csv`],
+    /// [`Builder::geojson`] or [`Builder::explain`] it does nothing.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("users").select("username,bio").strip_nulls();
+    /// ```
+    pub fn strip_nulls(mut self) -> Self {
+        self.strip_nulls = true;
         self
     }
 
@@ -1500,6 +1568,18 @@ impl Builder {
                     .insert("Accept", HeaderValue::from_static(OBJECT_JSON));
             }
         }
+        if self.strip_nulls {
+            let stripped = match self.headers.map.get("Accept").map(HeaderValue::as_bytes) {
+                Some(b) if b == JSON.as_bytes() => Some(ARRAY_JSON_WITHOUT_NULLS),
+                Some(b) if b == OBJECT_JSON.as_bytes() => Some(OBJECT_JSON_WITHOUT_NULLS),
+                _ => None,
+            };
+            if let Some(accept) = stripped {
+                self.headers
+                    .map
+                    .insert("Accept", HeaderValue::from_static(accept));
+            }
+        }
         let method = if is_read && self.head {
             Method::HEAD
         } else {
@@ -1622,11 +1702,15 @@ impl Builder {
     /// # }
     /// ```
     pub async fn execute_raw(self) -> crate::Result<Response> {
+        let dry_run = self.prefer.tx_rollback;
         let resp = self.send().await?;
-        if resp.is_success() {
-            return Ok(resp);
+        if !resp.is_success() {
+            return Err(resp.into_error().await);
         }
-        Err(resp.into_error().await)
+        if dry_run && !rolled_back(resp.header("preference-applied")) {
+            return Err(Error::DryRunCommitted);
+        }
+        Ok(resp)
     }
 
     /// Builds the PostgREST request as a plain [`http::Request`], to send
@@ -1676,7 +1760,10 @@ impl Builder {
 
     /// How to read the response to this request.
     fn decoder(&self) -> Decoder {
-        let decoder = Decoder::new(self.maybe_single, self.counts_rows_for_maybe_single());
+        let mut decoder = Decoder::new(self.maybe_single, self.counts_rows_for_maybe_single());
+        if self.prefer.tx_rollback {
+            decoder = decoder.dry_run();
+        }
         // A function call with `head()` may have fallen back to a `POST`,
         // which returns its rows: they are not read.
         if self.head && self.rpc {
@@ -2223,6 +2310,45 @@ mod tests {
         // A function call is counted on the client, also as a `POST`.
         let call = crate::Postgrest::new(BASE_URL).rpc_raw("f", "{}");
         assert_eq!(decoder(call.maybe_single()), expected(true, true));
+    }
+
+    #[test]
+    fn dry_run_asks_for_a_rollback_on_any_request() {
+        assert_eq!(
+            sent_prefer(table_builder().dry_run()).unwrap(),
+            "tx=rollback"
+        );
+        assert_eq!(
+            sent_prefer(table_builder().insert_raw("{}").select("*").dry_run()).unwrap(),
+            "return=representation,tx=rollback"
+        );
+        let call = crate::Postgrest::new(BASE_URL).rpc_raw("f", "{}").dry_run();
+        assert_eq!(sent_prefer(call).unwrap(), "tx=rollback");
+    }
+
+    #[test]
+    fn dry_run_decoder_checks_the_rollback() {
+        let decoder = |builder: Builder| format!("{:?}", builder.into_http().unwrap().1);
+        assert!(decoder(table_builder().dry_run()).contains("dry_run: true"));
+        assert!(decoder(table_builder()).contains("dry_run: false"));
+    }
+
+    #[test]
+    fn strip_nulls_asks_for_the_json_shape_without_nulls() {
+        const ARRAY: &str = "application/vnd.pgrst.array+json;nulls=stripped";
+        const OBJECT: &str = "application/vnd.pgrst.object+json;nulls=stripped";
+        assert_eq!(sent_accept(table_builder().strip_nulls()), ARRAY);
+        assert_eq!(sent_accept(table_builder().strip_nulls().single()), OBJECT);
+        assert_eq!(sent_accept(table_builder().single().strip_nulls()), OBJECT);
+        assert_eq!(
+            sent_accept(table_builder().maybe_single().strip_nulls()),
+            ARRAY
+        );
+        // A `maybe_single` write asks for one object.
+        let write = table_builder().delete().maybe_single().strip_nulls();
+        assert_eq!(sent_accept(write), OBJECT);
+        // Other formats have no nulls to strip.
+        assert_eq!(sent_accept(table_builder().strip_nulls().csv()), "text/csv");
     }
 
     #[test]
