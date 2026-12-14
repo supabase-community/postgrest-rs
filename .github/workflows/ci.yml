@@ -63,8 +63,10 @@ jobs:
           feature-group: all-features
 
       # Covers the dependency types that cargo-semver-checks does not see.
-      - name: Check that a reqwest or http major bump is marked breaking
-        run: .github/scripts/check-breaking-deps.sh "${{ github.event.pull_request.base.sha }}"
+      - name: Check that a public dependency major bump is marked breaking
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 .github/scripts/check_breaking_deps.py
 
   msrv:
     name: MSRV
