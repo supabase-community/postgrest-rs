@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::Builder;
 
 /// Options for [`Builder::text_search`]: the function that parses the query,
@@ -11,41 +13,41 @@ use crate::Builder;
 ///
 /// let options = TextSearchOptions::default().websearch().config("english");
 /// ```
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TextSearchOptions {
-    parser: Parser,
+    /// The PostgREST operator of the parser, such as `wfts`.
+    operator: &'static str,
     config: Option<String>,
 }
 
-/// The function that parses a text search query.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Parser {
-    #[default]
-    ToTsquery,
-    Plain,
-    Phrase,
-    Websearch,
+impl Default for TextSearchOptions {
+    fn default() -> Self {
+        TextSearchOptions {
+            operator: "fts",
+            config: None,
+        }
+    }
 }
 
 impl TextSearchOptions {
     /// Parses the query with `plainto_tsquery`: the words must all match.
     pub fn plain(mut self) -> Self {
-        self.parser = Parser::Plain;
+        self.operator = "plfts";
         self
     }
 
     /// Parses the query with `phraseto_tsquery`: the words must match in
     /// order.
     pub fn phrase(mut self) -> Self {
-        self.parser = Parser::Phrase;
+        self.operator = "phfts";
         self
     }
 
     /// Parses the query with `websearch_to_tsquery`, as a web search engine
     /// does: `"quoted phrases"`, `or` and `-word`.
     pub fn websearch(mut self) -> Self {
-        self.parser = Parser::Websearch;
+        self.operator = "wfts";
         self
     }
 
@@ -55,17 +57,11 @@ impl TextSearchOptions {
         self
     }
 
-    /// The PostgREST operator, such as `wfts(english)`.
-    fn operator(&self) -> String {
-        let operator = match self.parser {
-            Parser::ToTsquery => "fts",
-            Parser::Plain => "plfts",
-            Parser::Phrase => "phfts",
-            Parser::Websearch => "wfts",
-        };
+    /// The PostgREST operator, with the configuration: `wfts(english)`.
+    fn operator(&self) -> Cow<'static, str> {
         match &self.config {
-            Some(config) => format!("{operator}({config})"),
-            None => operator.to_owned(),
+            Some(config) => format!("{}({config})", self.operator).into(),
+            None => self.operator.into(),
         }
     }
 }
