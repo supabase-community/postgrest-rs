@@ -2,7 +2,8 @@
 //!
 //! [`Builder::execute`]: crate::Builder::execute
 
-use reqwest::{StatusCode, header::HeaderMap};
+use http::StatusCode;
+use reqwest::header::HeaderMap;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -58,7 +59,7 @@ impl Decoder {
     /// [`Builder::execute`](crate::Builder::execute) does: a non-success
     /// status code is [`Error::Api`], and an empty body
     /// deserializes as JSON `null`. An error body is read as UTF-8.
-    pub fn decode<T, B>(&self, response: &http::Response<B>) -> Result<T, Error>
+    pub fn decode<T, B>(&self, response: &http::Response<B>) -> crate::Result<T>
     where
         T: DeserializeOwned,
         B: AsRef<[u8]>,
@@ -72,7 +73,7 @@ impl Decoder {
     pub fn decode_with_count<T, B>(
         &self,
         response: &http::Response<B>,
-    ) -> Result<(T, Option<u64>), Error>
+    ) -> crate::Result<(T, Option<u64>)>
     where
         T: DeserializeOwned,
         B: AsRef<[u8]>,
@@ -89,7 +90,7 @@ impl Decoder {
         status: StatusCode,
         content_range: Option<&str>,
         body: &[u8],
-    ) -> Result<(T, Option<u64>), Error> {
+    ) -> crate::Result<(T, Option<u64>)> {
         if !status.is_success() {
             let error = api_error(status, body);
             if self.shape == Shape::MaybeSingleWrite && is_no_row(&error) {
@@ -123,7 +124,7 @@ pub(crate) fn total(content_range: &str) -> Option<u64> {
 }
 
 /// Deserializes a JSON body. An empty body deserializes as JSON `null`.
-pub(crate) fn from_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
+pub(crate) fn from_json<T: DeserializeOwned>(body: &[u8]) -> crate::Result<T> {
     let json: &[u8] = if body.is_empty() { b"null" } else { body };
     serde_json::from_slice(json).map_err(Error::Deserialize)
 }
@@ -141,7 +142,7 @@ fn is_no_row(error: &ApiError) -> bool {
 }
 
 /// JSON `null` as `T`.
-fn null<T: DeserializeOwned>() -> Result<T, Error> {
+fn null<T: DeserializeOwned>() -> crate::Result<T> {
     from_json(b"")
 }
 
@@ -163,7 +164,7 @@ fn range_rows(content_range: &str) -> Option<u64> {
 /// elements of an array, or one row. One row is the single element of an
 /// array of one, or else the body itself (a function that returns `int[]`).
 /// More than one row is the error PostgREST gives for a single object.
-fn at_most_one<T: DeserializeOwned>(body: &[u8], rows: Option<u64>) -> Result<T, Error> {
+fn at_most_one<T: DeserializeOwned>(body: &[u8], rows: Option<u64>) -> crate::Result<T> {
     match rows {
         Some(0) => return null(),
         Some(2..) => return Err(more_than_one_row()),
@@ -322,19 +323,31 @@ mod tests {
 
     #[test]
     fn is_no_row_reads_the_row_count_in_details() {
-        let error = |status: u16, details: &str| {
+        let error = |status: StatusCode, details: &str| {
             ApiError::new(
-                StatusCode::from_u16(status).unwrap(),
+                status,
                 json!({"code": "PGRST116", "details": details}).to_string(),
             )
         };
-        assert!(is_no_row(&error(406, "The result contains 0 rows")));
         assert!(is_no_row(&error(
-            406,
+            StatusCode::NOT_ACCEPTABLE,
+            "The result contains 0 rows"
+        )));
+        assert!(is_no_row(&error(
+            StatusCode::NOT_ACCEPTABLE,
             "Results contain 0 rows, application/vnd.pgrst.object+json requires 1 row"
         )));
-        assert!(!is_no_row(&error(406, "The result contains 10 rows")));
-        assert!(!is_no_row(&error(406, "The result contains 2 rows")));
-        assert!(!is_no_row(&error(500, "The result contains 0 rows")));
+        assert!(!is_no_row(&error(
+            StatusCode::NOT_ACCEPTABLE,
+            "The result contains 10 rows"
+        )));
+        assert!(!is_no_row(&error(
+            StatusCode::NOT_ACCEPTABLE,
+            "The result contains 2 rows"
+        )));
+        assert!(!is_no_row(&error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The result contains 0 rows"
+        )));
     }
 }

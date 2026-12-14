@@ -16,7 +16,7 @@ pub const RLS_TESTER_JWT: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlI
 
 /// Returns the PostgREST error of a failed request.
 #[track_caller]
-pub fn api_error<T: Debug>(result: Result<T, postgrest::Error>) -> ApiError {
+pub fn api_error<T: Debug>(result: postgrest::Result<T>) -> ApiError {
     match result {
         Err(postgrest::Error::Api(error)) => *error,
         other => panic!("expected a PostgREST error, got {other:?}"),

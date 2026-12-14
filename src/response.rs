@@ -52,13 +52,13 @@ impl Response {
     }
 
     /// Reads the body as text.
-    pub async fn text(self) -> Result<String, Error> {
+    pub async fn text(self) -> crate::Result<String> {
         self.inner.text().await.map_err(Error::request)
     }
 
     /// Reads the body as bytes. This can copy the body; for the shared
     /// buffer, use [`Response::into_reqwest`] and its `bytes()`.
-    pub async fn bytes(self) -> Result<Vec<u8>, Error> {
+    pub async fn bytes(self) -> crate::Result<Vec<u8>> {
         self.inner
             .bytes()
             .await
@@ -68,7 +68,7 @@ impl Response {
 
     /// Reads the JSON body and deserializes it into `T`. An empty body
     /// deserializes as JSON `null`.
-    pub async fn json<T>(self) -> Result<T, Error>
+    pub async fn json<T>(self) -> crate::Result<T>
     where
         T: DeserializeOwned,
     {
@@ -79,7 +79,7 @@ impl Response {
     /// Reads the body as `decoder` says, for [`Builder::execute`].
     ///
     /// [`Builder::execute`]: crate::Builder::execute
-    pub(crate) async fn decode<T>(self, decoder: Decoder) -> Result<(T, Option<u64>), Error>
+    pub(crate) async fn decode<T>(self, decoder: Decoder) -> crate::Result<(T, Option<u64>)>
     where
         T: DeserializeOwned,
     {
@@ -104,7 +104,7 @@ impl Response {
     /// Reads the body. The body of an error is read as text (UTF-8, or the
     /// charset of the response with reqwest's `charset` feature); if it
     /// cannot be read, it is empty, so the error keeps its status.
-    async fn body(self) -> Result<impl AsRef<[u8]>, Error> {
+    async fn body(self) -> crate::Result<impl AsRef<[u8]>> {
         if self.is_success() {
             return self.inner.bytes().await.map_err(Error::request);
         }

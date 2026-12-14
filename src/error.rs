@@ -5,7 +5,8 @@ use std::{fmt, sync::Arc};
 use http::StatusCode;
 use serde_json::Value;
 
-/// An error from [`Builder::execute`](crate::Builder::execute).
+/// The error of this crate: from [`Builder::execute`](crate::Builder::execute)
+/// and the other methods that send or build a request.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {

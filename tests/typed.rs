@@ -28,7 +28,7 @@ struct Message {
 }
 
 #[tokio::test]
-async fn execute_vec() -> Result<(), postgrest::Error> {
+async fn execute_vec() -> postgrest::Result<()> {
     let users: Vec<User> = Postgrest::new(REST_URL)
         .from("users")
         .select("username,status")
@@ -46,7 +46,7 @@ async fn execute_vec() -> Result<(), postgrest::Error> {
 }
 
 #[tokio::test]
-async fn execute_single() -> Result<(), postgrest::Error> {
+async fn execute_single() -> postgrest::Result<()> {
     let user: User = Postgrest::new(REST_URL)
         .from("users")
         .select("username,status")
@@ -123,7 +123,7 @@ fn user_named(username: &str) -> postgrest::Builder {
 }
 
 #[tokio::test]
-async fn maybe_single_with_one_row_is_some() -> Result<(), postgrest::Error> {
+async fn maybe_single_with_one_row_is_some() -> postgrest::Result<()> {
     let user: Option<User> = user_named("kiwicopple").execute().await?;
     assert_eq!(
         user.map(|user| user.username).as_deref(),
@@ -133,7 +133,7 @@ async fn maybe_single_with_one_row_is_some() -> Result<(), postgrest::Error> {
 }
 
 #[tokio::test]
-async fn maybe_single_with_no_row_is_none() -> Result<(), postgrest::Error> {
+async fn maybe_single_with_no_row_is_none() -> postgrest::Result<()> {
     let user: Option<User> = user_named("no-such-user").execute().await?;
     assert_eq!(user, None);
     Ok(())
@@ -154,7 +154,7 @@ async fn maybe_single_with_many_rows_is_an_error() {
 }
 
 #[tokio::test]
-async fn maybe_single_update_with_no_row_is_none() -> Result<(), postgrest::Error> {
+async fn maybe_single_update_with_no_row_is_none() -> postgrest::Result<()> {
     let message: Option<Message> = Postgrest::new(REST_URL)
         .from("messages")
         .eq("id", "-1")

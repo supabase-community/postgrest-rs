@@ -136,7 +136,7 @@ async fn nonexisting_schema_for_rpc() -> Result<(), Box<dyn Error>> {
 /// Checks the error for a schema that PostgREST does not expose. The message
 /// changed across PostgREST versions; the status and the code did not.
 #[track_caller]
-fn assert_unknown_schema(result: Result<Response, postgrest::Error>) {
+fn assert_unknown_schema(result: postgrest::Result<Response>) {
     let error = api_error(result);
     assert_eq!(error.status, 406);
     assert_eq!(error.code.as_deref(), Some("PGRST106"));

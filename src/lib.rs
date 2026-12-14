@@ -18,7 +18,7 @@
 //!     name: String,
 //! }
 //!
-//! # async fn run() -> Result<(), postgrest::Error> {
+//! # async fn run() -> postgrest::Result<()> {
 //! let client = Postgrest::new("https://your.postgrest.endpoint");
 //! let countries: Vec<Country> = client
 //!     .from("countries")
@@ -46,7 +46,7 @@
 //!     status: String,
 //! }
 //!
-//! # async fn run() -> Result<(), postgrest::Error> {
+//! # async fn run() -> postgrest::Result<()> {
 //! # let client = Postgrest::new("https://your.postgrest.endpoint");
 //! let inserted: Vec<User> = client
 //!     .from("users")
@@ -63,7 +63,7 @@
 //! # use postgrest::Postgrest;
 //! use serde_json::json;
 //!
-//! # async fn run() -> Result<(), postgrest::Error> {
+//! # async fn run() -> postgrest::Result<()> {
 //! # let client = Postgrest::new("https://your.postgrest.endpoint");
 //! let sum: i64 = client
 //!     .rpc("add", &json!({ "a": 1, "b": 2 }))
@@ -289,7 +289,7 @@ impl Postgrest {
     /// use postgrest::Postgrest;
     /// use serde_json::json;
     ///
-    /// # async fn run() -> Result<(), postgrest::Error> {
+    /// # async fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("http://your.postgrest.endpoint");
     /// let product: i64 = client
     ///     .rpc("multiply", &json!({ "a": 1, "b": 2 }))

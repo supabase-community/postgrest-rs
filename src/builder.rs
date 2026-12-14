@@ -734,7 +734,7 @@ impl Builder {
     /// ```
     /// use postgrest::Postgrest;
     ///
-    /// # async fn run() -> Result<(), postgrest::Error> {
+    /// # async fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let ((), total) = client
     ///     .from("users")
@@ -883,7 +883,7 @@ impl Builder {
     ///     username: String,
     /// }
     ///
-    /// # async fn run() -> Result<(), postgrest::Error> {
+    /// # async fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let user: Option<User> = client
     ///     .from("users")
@@ -1412,7 +1412,7 @@ impl Builder {
     /// An escape hatch to the underlying `reqwest` request, for example to
     /// set a per-request timeout: see [`postgrest::reqwest`](crate::reqwest). Returns
     /// [`Error::Serialize`] if a typed body cannot be serialized.
-    pub fn build(mut self) -> Result<RequestBuilder, Error> {
+    pub fn build(mut self) -> crate::Result<RequestBuilder> {
         let is_read = self.is_read();
         let mut body = self
             .body
@@ -1498,7 +1498,7 @@ impl Builder {
     ///     username: String,
     /// }
     ///
-    /// # async fn run() -> Result<(), postgrest::Error> {
+    /// # async fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let users: Vec<User> = client
     ///     .from("users")
@@ -1508,7 +1508,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn execute<T>(self) -> Result<T, Error>
+    pub async fn execute<T>(self) -> crate::Result<T>
     where
         T: DeserializeOwned,
     {
@@ -1527,7 +1527,7 @@ impl Builder {
     /// ```
     /// use postgrest::Postgrest;
     ///
-    /// # async fn run() -> Result<(), postgrest::Error> {
+    /// # async fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let (page, total): (Vec<serde_json::Value>, _) = client
     ///     .from("users")
@@ -1539,7 +1539,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn execute_with_count<T>(self) -> Result<(T, Option<u64>), Error>
+    pub async fn execute_with_count<T>(self) -> crate::Result<(T, Option<u64>)>
     where
         T: DeserializeOwned,
     {
@@ -1572,7 +1572,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn execute_raw(self) -> Result<Response, Error> {
+    pub async fn execute_raw(self) -> crate::Result<Response> {
         let resp = self.send().await?;
         if resp.is_success() {
             return Ok(resp);
@@ -1605,7 +1605,7 @@ impl Builder {
     /// use postgrest::{Postgrest, http};
     ///
     /// # fn send(request: http::Request<Vec<u8>>) -> http::Response<Vec<u8>> { unimplemented!() }
-    /// # fn run() -> Result<(), postgrest::Error> {
+    /// # fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let (request, decoder) = client
     ///     .from("users")
@@ -1617,7 +1617,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn into_http(self) -> Result<(http::Request<Vec<u8>>, Decoder), Error> {
+    pub fn into_http(self) -> crate::Result<(http::Request<Vec<u8>>, Decoder)> {
         let decoder = self.decoder();
         let request = self.build()?.build().map_err(Error::request)?;
         let request = http::Request::try_from(request).map_err(Error::request)?;
@@ -1648,7 +1648,7 @@ impl Builder {
     /// non-success status code is not an error. Use [`Builder::execute`]
     /// or [`Builder::execute_raw`] to get PostgREST errors as
     /// [`Error::Api`].
-    pub async fn send(self) -> Result<Response, Error> {
+    pub async fn send(self) -> crate::Result<Response> {
         let resp = self.build()?.send().await;
         resp.map(Response::new).map_err(Error::request)
     }
@@ -1657,7 +1657,7 @@ impl Builder {
 /// The query params of a `GET` RPC: each param of the JSON object `body`
 /// as text. [`params_fit_query`] has kept out the params that cannot travel
 /// this way.
-fn params_of(body: &str) -> Result<Vec<(String, String)>, Error> {
+fn params_of(body: &str) -> crate::Result<Vec<(String, String)>> {
     if body.is_empty() {
         return Ok(Vec::new());
     }
