@@ -43,6 +43,13 @@ CREATE TABLE public.messages (
 ALTER TABLE public.messages REPLICA IDENTITY FULL; -- Send "previous data" to supabase
 COMMENT ON COLUMN public.messages.data IS 'For unstructured data and prototyping.';
 
+-- TAGGED: text arrays for the array filters. Some elements need quotes in
+-- an array literal.
+CREATE TABLE public.tagged (
+  name text primary key,
+  tags text[] NOT NULL
+);
+
 -- STORED FUNCTION
 CREATE FUNCTION public.get_status(name_param text)
 RETURNS user_status AS $$

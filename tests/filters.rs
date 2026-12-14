@@ -86,6 +86,45 @@ async fn contains_contained_by_and_overlaps() {
     );
 }
 
+#[derive(Deserialize)]
+struct Tagged {
+    name: String,
+}
+
+/// The names of the `tagged` rows that `filter` keeps, in order. Their tags
+/// are `{a,b}` (plain), `{"a,b"}` (comma), `{"work}"}` (brace) and
+/// `{"say \"hi\""}` (quote).
+async fn tagged(filter: impl FnOnce(Builder) -> Builder) -> Vec<String> {
+    let rows = Postgrest::new(REST_URL)
+        .from("tagged")
+        .select("name")
+        .order("name", OrderOptions::default());
+    let rows: Vec<Tagged> = filter(rows).execute().await.expect("the filter works");
+    rows.into_iter().map(|row| row.name).collect()
+}
+
+/// A list of elements is quoted, so a comma, a brace or a quote in a tag
+/// matches that one tag. As a raw literal, `{a,b}` is two tags.
+#[tokio::test]
+async fn array_filters_take_a_list_of_elements() {
+    assert_eq!(tagged(|b| b.contains("tags", ["a,b"])).await, ["comma"]);
+    assert_eq!(tagged(|b| b.contains("tags", "{a,b}")).await, ["plain"]);
+    assert_eq!(tagged(|b| b.contains("tags", ["work}"])).await, ["brace"]);
+    assert_eq!(
+        tagged(|b| b.contains("tags", vec![r#"say "hi""#.to_string()])).await,
+        ["quote"]
+    );
+    assert_eq!(
+        tagged(|b| b.contained_by("tags", ["a", "b", "a,b"])).await,
+        ["comma", "plain"]
+    );
+    let tags = vec!["work}".to_string(), "b".to_string()];
+    assert_eq!(
+        tagged(|b| b.overlaps("tags", &tags)).await,
+        ["brace", "plain"]
+    );
+}
+
 #[tokio::test]
 async fn text_search_types() {
     let search = |query, options| usernames(move |b| b.text_search("catchphrase", query, options));

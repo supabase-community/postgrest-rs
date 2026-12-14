@@ -135,6 +135,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   differ. A `serde_json::Value` string displays in quotes; pass
   `value.as_str()`. Patterns, range and array literals still take
   `AsRef<str>`.
+- `contains()`, `contained_by()` and `overlaps()` take a `FilterLiteral`
+  ([#183](https://github.com/supabase-community/postgrest-rs/issues/183)).
+  A list (`Vec`, array or slice of `Display` values) is sent as an array
+  literal, with each element quoted: `.contains("tags", ["a,b"])` matches
+  the one tag `a,b`. A string is still a raw literal, such as `{a,b}`,
+  `[1,5)` or `{"a":1}`. `&str`, `String`, `&String`, `Cow<str>`, `Box<str>`,
+  `Arc<str>` and `Rc<str>` still work; another `AsRef<str>` type needs
+  `.as_ref()`. Collect an iterator into a `Vec` first.
 - Ordering takes `OrderOptions`
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)):
   `order("name", OrderOptions::default().descending().nulls_last())`

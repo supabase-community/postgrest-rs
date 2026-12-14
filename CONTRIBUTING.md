@@ -53,8 +53,10 @@ Public arguments follow one rule: a string that the builder stores as it is
 (a URL, a schema, `select` columns, a raw body) is `impl Into<String>`, and a
 string that it only reads or formats (a column, a pattern, a range or array
 literal) is `impl AsRef<str>`. A value that a filter compares with (`eq`,
-`in_` and the like) is `impl Display`, so numbers and bools work too. A number
-of rows is a `u64`, the type of the counts.
+`in_` and the like) is `impl Display`, so numbers and bools work too. The
+array filters (`contains`, `contained_by`, `overlaps`) take a `FilterLiteral`:
+a raw literal string, or a list whose elements the builder quotes. A number of
+rows is a `u64`, the type of the counts.
 
 Every public item needs a doc comment (`#![warn(missing_docs)]`). A new or
 changed builder method needs a test in `tests/wire.rs` that checks the request

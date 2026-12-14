@@ -1,6 +1,8 @@
 use std::{
     borrow::Cow,
     fmt::{Display, Write},
+    rc::Rc,
+    sync::Arc,
 };
 
 use crate::{Builder, builder::param_key};
@@ -137,6 +139,78 @@ pub(crate) fn push_quoted(out: &mut String, value: &str) {
     }
     out.push('"');
 }
+
+/// The value of [`Builder::contains`], [`Builder::contained_by`] and
+/// [`Builder::overlaps`]: a raw literal, or the elements of an array.
+///
+/// - A string (`&str`, `String`, `Cow<str>`, `Box<str>`, `Arc<str>` or
+///   `Rc<str>`) is sent as it is: an array literal such as `{a,b}`, a range
+///   such as `[1,5)`, or `jsonb` such as `{"a":1}`.
+/// - A list (`Vec<T>`, `[T; N]`, `&[T]`, `&Vec<T>` or `&[T; N]`, where `T`
+///   is [`Display`]) is sent as an array literal. Each element is quoted
+///   when it needs it, so `["a,b"]` is one element, not two. To pass an
+///   iterator, collect it into a `Vec` first.
+///
+/// This trait is sealed: it is implemented only for the types above.
+///
+/// ```
+/// use postgrest::Postgrest;
+///
+/// let client = Postgrest::new("https://your.postgrest.endpoint");
+/// let tag = "work, home";
+/// let query = client
+///     .from("notes")
+///     .contains("tags", [tag])
+///     .overlaps("during", "[2024-01-01,2024-02-01)");
+/// ```
+pub trait FilterLiteral: sealed::Sealed {}
+
+mod sealed {
+    pub trait Sealed {
+        /// The text that the filter sends.
+        fn into_literal(self) -> String;
+    }
+}
+
+macro_rules! raw_literal {
+    ($($ty:ty),*) => {$(
+        impl FilterLiteral for $ty {}
+        impl sealed::Sealed for $ty {
+            fn into_literal(self) -> String {
+                AsRef::<str>::as_ref(&self).to_owned()
+            }
+        }
+    )*};
+}
+
+raw_literal!(
+    &str,
+    String,
+    &String,
+    Cow<'_, str>,
+    Box<str>,
+    Arc<str>,
+    Rc<str>
+);
+
+macro_rules! array_literal {
+    ($([$($generics:tt)*] $ty:ty),* $(,)?) => {$(
+        impl<$($generics)*> FilterLiteral for $ty {}
+        impl<$($generics)*> sealed::Sealed for $ty {
+            fn into_literal(self) -> String {
+                join_values("{", self, '}', push_array_value)
+            }
+        }
+    )*};
+}
+
+array_literal!(
+    [T: Display] Vec<T>,
+    [T: Display] &Vec<T>,
+    [T: Display] &[T],
+    [T: Display, const N: usize] [T; N],
+    [T: Display, const N: usize] &[T; N],
+);
 
 impl Builder {
     /// Filters on `column` with any PostgREST `operator`, such as `eq` or
@@ -757,8 +831,9 @@ impl Builder {
     }
 
     /// Finds the rows whose array, range or `jsonb` value in `column`
-    /// contains every element of `value` (`cs`): for example `{a,b}`,
-    /// `[1,5)` or `{"a":1}`.
+    /// contains every element of `value` (`cs`). `value` is a list of array
+    /// elements, which this method quotes, or a raw literal such as
+    /// `[1,5)` or `{"a":1}`: see [`FilterLiteral`].
     ///
     /// # Example
     ///
@@ -766,19 +841,21 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("notes").contains("tags", ["work", "a, b"]);
     /// let query = client.from("users").contains("age_range", "[26,27)");
     /// ```
     pub fn contains<T, U>(self, column: T, value: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: FilterLiteral,
     {
-        self.filter(column, "cs", value.as_ref())
+        self.filter(column, "cs", value.into_literal())
     }
 
     /// Finds the rows where every element of the array, range or `jsonb`
     /// value in `column` is in `value` (`cd`): the column value is a subset
-    /// of `value`.
+    /// of `value`. `value` is a list of array elements, which this method
+    /// quotes, or a raw literal: see [`FilterLiteral`].
     ///
     /// # Example
     ///
@@ -786,18 +863,20 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("notes").contained_by("tags", ["work", "home"]);
     /// let query = client.from("users").contained_by("age_range", "[0,10)");
     /// ```
     pub fn contained_by<T, U>(self, column: T, value: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: FilterLiteral,
     {
-        self.filter(column, "cd", value.as_ref())
+        self.filter(column, "cd", value.into_literal())
     }
 
     /// Finds the rows whose array or range value in `column` shares at least
-    /// one element with `value` (`ov`).
+    /// one element with `value` (`ov`). `value` is a list of array elements,
+    /// which this method quotes, or a raw literal: see [`FilterLiteral`].
     ///
     /// # Example
     ///
@@ -805,14 +884,15 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("notes").overlaps("tags", vec!["work", "home"]);
     /// let query = client.from("users").overlaps("age_range", "[29,30)");
     /// ```
     pub fn overlaps<T, U>(self, column: T, value: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: FilterLiteral,
     {
-        self.filter(column, "ov", value.as_ref())
+        self.filter(column, "ov", value.into_literal())
     }
 
     /// Finds the rows whose range in `column` is strictly left of `range`
