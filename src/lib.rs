@@ -225,7 +225,7 @@ impl Postgrest {
     ///
     /// let client = Postgrest::new("http://your.postgrest.endpoint");
     /// let private = client.clone().schema("private");
-    /// private.from("secrets");
+    /// let query = private.from("secrets");
     /// ```
     pub fn schema<T>(mut self, schema: T) -> Self
     where
@@ -269,7 +269,7 @@ impl Postgrest {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("http://your.postgrest.endpoint");
-    /// client.from("table");
+    /// let query = client.from("table");
     /// ```
     pub fn from<T>(&self, table: T) -> Builder
     where
@@ -311,7 +311,7 @@ impl Postgrest {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("http://your.postgrest.endpoint");
-    /// client.rpc_raw("multiply", r#"{"a": 1, "b": 2}"#);
+    /// let query = client.rpc_raw("multiply", r#"{"a": 1, "b": 2}"#);
     /// ```
     pub fn rpc_raw<T, U>(&self, function: T, params: U) -> Builder
     where
@@ -525,6 +525,17 @@ mod tests {
 /// ```compile_fail
 /// #![deny(unused_must_use)]
 /// postgrest::OrderOptions::default().descending();
+/// ```
+///
+/// The same calls compile when their results are kept, so the failures above
+/// come from `#[must_use]`, not from a mistake in the examples:
+///
+/// ```
+/// #![deny(unused_must_use)]
+/// let client = postgrest::Postgrest::new("http://localhost:3000");
+/// let _query = client.from("users").select("*");
+/// let _client = client.schema("private");
+/// let _order = postgrest::OrderOptions::default().descending();
 /// ```
 #[cfg(doctest)]
 pub struct MustUse;

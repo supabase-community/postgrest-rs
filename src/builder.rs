@@ -425,7 +425,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("table")
     ///     .auth("supers.ecretjw.ttoken");
     /// ```
@@ -551,7 +551,7 @@ impl Builder {
     /// use postgrest::{OrderOptions, Postgrest};
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .order("username", OrderOptions::default().descending().nulls_first())
@@ -574,7 +574,7 @@ impl Builder {
     /// use postgrest::{OrderOptions, Postgrest};
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("countries")
     ///     .select("name, cities(name)")
     ///     .referenced_order("cities", "name", OrderOptions::default().descending());
@@ -628,7 +628,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .limit(20);
@@ -647,7 +647,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("countries")
     ///     .select("name, cities(name)")
     ///     .referenced_limit("cities", 1);
@@ -673,7 +673,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .range(1, 4);
@@ -695,7 +695,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("countries")
     ///     .select("name, cities(name)")
     ///     .referenced_range("cities", 0, 9);
@@ -771,7 +771,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .exact_count();
@@ -789,7 +789,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .planned_count();
@@ -807,7 +807,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .estimated_count();
@@ -827,7 +827,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .single();
@@ -912,7 +912,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .csv();
@@ -936,7 +936,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("shops")
     ///     .select("*")
     ///     .geojson();
@@ -960,7 +960,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .explain();
@@ -982,7 +982,7 @@ impl Builder {
     /// use postgrest::{ExplainOptions, PlanFormat, Postgrest};
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .select("*")
     ///     .explain_with_options(
@@ -1017,7 +1017,7 @@ impl Builder {
     /// }
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client.from("users").insert(&[
+    /// let query = client.from("users").insert(&[
     ///     User { username: "soedirgo", status: "online" },
     ///     User { username: "jose", status: "offline" },
     /// ]);
@@ -1041,7 +1041,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .insert_raw(r#"[{ "username": "soedirgo", "status": "online" },
     ///                     { "username": "jose", "status": "offline" }]"#);
@@ -1073,7 +1073,7 @@ impl Builder {
     /// use serde_json::json;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .upsert(&json!([{ "username": "soedirgo", "status": "online" }]));
     /// ```
@@ -1095,7 +1095,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .upsert_raw(r#"[{ "username": "soedirgo", "status": "online" },
     ///                     { "username": "jose", "status": "offline" }]"#);
@@ -1119,7 +1119,7 @@ impl Builder {
     /// use serde_json::json;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .upsert(&json!([{ "username": "soedirgo", "status": "ONLINE" }]))
     ///     .ignore_duplicates();
@@ -1143,7 +1143,7 @@ impl Builder {
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// // The second user gets the default status.
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .insert(&json!([
     ///         { "username": "soedirgo", "status": "OFFLINE" },
@@ -1168,7 +1168,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .eq("username", "supabot")
     ///     .delete()
@@ -1223,7 +1223,7 @@ impl Builder {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// // Suppose `users` are keyed an SERIAL primary key,
     /// // but have a unique index on `username`.
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .upsert_raw(r#"[{ "username": "soedirgo", "status": "online" },
     ///                     { "username": "jose", "status": "offline" }]"#)
@@ -1249,7 +1249,7 @@ impl Builder {
     /// use serde_json::json;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .eq("username", "soedirgo")
     ///     .update(&json!({ "status": "offline" }));
@@ -1271,7 +1271,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .eq("username", "soedirgo")
     ///     .update_raw(r#"{ "status": "offline" }"#);
@@ -1293,7 +1293,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .from("users")
     ///     .eq("username", "soedirgo")
     ///     .delete();
@@ -1386,7 +1386,7 @@ impl Builder {
     /// use serde_json::json;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// client
+    /// let query = client
     ///     .rpc("get_status", &json!({ "name_param": "supabot" }))
     ///     .get();
     /// ```
