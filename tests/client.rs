@@ -1,7 +1,7 @@
 // These tests use Tokio or a native HTTP client; tests/wasm.rs covers wasm32.
 #![cfg(not(target_arch = "wasm32"))]
 
-use postgrest::{OrderOptions, Postgrest};
+use postgrest::{OrderOptions, Postgrest, http::StatusCode};
 
 use serde_json::{Value, json};
 use std::error::Error;
@@ -723,5 +723,96 @@ async fn postgrest_writes_no_rows_for_a_scalar_body() -> Result<(), Box<dyn Erro
 
         assert_eq!(rows, Vec::<Value>::new(), "{body}");
     }
+    Ok(())
+}
+
+/// Past the end, a page is empty. With an exact count, PostgREST knows the
+/// end and rejects the range instead (`416`, `PGRST103`), so an app turns
+/// that error into an empty page.
+#[tokio::test]
+async fn a_range_past_the_end() -> Result<(), Box<dyn Error>> {
+    let page = || Postgrest::new(REST_URL).from("channels").range(100, 109);
+
+    let rows: Vec<Value> = page().execute().await?;
+    assert!(rows.is_empty());
+
+    let error = page()
+        .exact_count()
+        .execute::<Vec<Value>>()
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Some(postgrest::codes::RANGE_NOT_SATISFIABLE));
+
+    // The documented handling: an empty page. A `HEAD` response has no
+    // body, so only the status says why.
+    let past_the_end = |error: &postgrest::Error| {
+        error.api().map(|e| e.status) == Some(StatusCode::RANGE_NOT_SATISFIABLE)
+    };
+    let page_or_empty = match page()
+        .exact_count()
+        .execute_with_count::<Vec<Value>>()
+        .await
+    {
+        Err(error) if past_the_end(&error) => Vec::new(),
+        result => result?.0,
+    };
+    assert!(page_or_empty.is_empty());
+    let head = page()
+        .exact_count()
+        .head()
+        .execute::<()>()
+        .await
+        .unwrap_err();
+    assert_eq!(head.code(), None);
+    assert!(past_the_end(&head));
+    assert!(page_or_empty.is_empty());
+    Ok(())
+}
+
+/// PostgREST sends a `numeric` as a JSON number. By default serde_json
+/// reads it as an `f64`, which drops digits. With its `arbitrary_precision`
+/// feature, which rust_decimal's `serde-with-arbitrary-precision` turns
+/// on, every digit stays. CI runs the tests once with that feature.
+#[tokio::test]
+async fn numeric_keeps_its_digits_with_arbitrary_precision() -> Result<(), Box<dyn Error>> {
+    let value: Value = Postgrest::new(REST_URL)
+        .rpc("precise_number", &json!({}))
+        .execute()
+        .await?;
+
+    let exact = "12345678901234567890.0123456789";
+    let reparsed = serde_json::from_str::<Value>(exact)?.to_string();
+    let arbitrary_precision = reparsed.as_str() == exact;
+    if arbitrary_precision {
+        assert_eq!(value.to_string(), exact);
+    } else {
+        assert!(value.is_f64(), "{value}");
+    }
+    Ok(())
+}
+
+/// The README's embed example: `!inner` keeps only the rows with a related
+/// row that passes the filter on `table.column`. Only `supabot` wrote in
+/// channel 2 (`tests/db/01-dummy-data.sql`); other tests write in channel 1.
+#[tokio::test]
+async fn an_inner_embed_filters_the_parent_rows() -> Result<(), Box<dyn Error>> {
+    let users: Vec<Value> = Postgrest::new(REST_URL)
+        .from("users")
+        .select("username, messages!inner(channel_id)")
+        .eq("messages.channel_id", "2")
+        .execute()
+        .await?;
+
+    let usernames: Vec<&str> = users
+        .iter()
+        .filter_map(|u| u["username"].as_str())
+        .collect();
+    assert_eq!(usernames, ["supabot"]);
+    assert!(
+        users[0]["messages"]
+            .as_array()
+            .is_some_and(|m| m.iter().all(|m| m["channel_id"] == 2)),
+        "{users:?}"
+    );
     Ok(())
 }
