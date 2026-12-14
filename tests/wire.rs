@@ -6,6 +6,10 @@
 // These tests use Tokio or a native HTTP client; tests/wasm.rs covers wasm32.
 #![cfg(not(target_arch = "wasm32"))]
 
+mod common;
+
+use common::{header, server_responding};
+
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -14,7 +18,7 @@ use postgrest::{
     Builder, ExplainOptions, OrderOptions, PlanFormat, Postgrest, Returning, TextSearchOptions,
 };
 use reqwest::{Client, header::HeaderMap};
-use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::any};
+use wiremock::{MockServer, Request, ResponseTemplate};
 
 /// A builder method that takes no arguments, such as `Builder::csv`.
 type Modifier = fn(Builder) -> Builder;
@@ -27,16 +31,6 @@ async fn server() -> MockServer {
 /// Starts a mock server that answers every request with `200 <body>`.
 async fn server_with_body(body: &str) -> MockServer {
     server_responding(ResponseTemplate::new(200).set_body_string(body)).await
-}
-
-/// Starts a mock server that answers every request with `response`.
-async fn server_responding(response: ResponseTemplate) -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(any())
-        .respond_with(response)
-        .mount(&server)
-        .await;
-    server
 }
 
 /// Returns the one request the server received.
@@ -68,13 +62,6 @@ fn assert_query(request: &Request, expected: &[(&str, &str)]) {
     let actual: Vec<(String, String)> = request.url.query_pairs().into_owned().collect();
     let actual: Vec<(&str, &str)> = actual.iter().map(|(k, v)| (&**k, &**v)).collect();
     assert_eq!(actual, expected);
-}
-
-fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
-    request
-        .headers
-        .get(name)
-        .map(|value| value.to_str().expect("ASCII header"))
 }
 
 fn body(request: &Request) -> &str {

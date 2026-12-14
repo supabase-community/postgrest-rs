@@ -39,3 +39,23 @@ pub async fn postgrest_major() -> u32 {
         .and_then(|major| major.parse().ok())
         .expect("a numeric major version")
 }
+
+/// Starts a mock server that answers every request with `response`.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn server_responding(response: wiremock::ResponseTemplate) -> wiremock::MockServer {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(response)
+        .mount(&server)
+        .await;
+    server
+}
+
+/// The value of the header `name` of a request that a mock server received.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn header<'a>(request: &'a wiremock::Request, name: &str) -> Option<&'a str> {
+    request
+        .headers
+        .get(name)
+        .map(|value| value.to_str().expect("ASCII header"))
+}

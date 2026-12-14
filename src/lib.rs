@@ -99,6 +99,7 @@
 
 #![warn(missing_docs)]
 
+mod access_token;
 mod builder;
 mod client_info;
 mod decode;
@@ -106,6 +107,9 @@ mod error;
 mod filter;
 mod response;
 
+use std::{future::Future, sync::Arc, time::Duration};
+
+use access_token::AccessToken;
 use builder::Headers;
 pub use builder::{Builder, ExplainOptions, OrderOptions, PlanFormat, Returning};
 pub use decode::Decoder;
@@ -144,6 +148,8 @@ pub struct Postgrest {
     url: String,
     schema: Option<String>,
     headers: Headers,
+    access_token: Option<AccessToken>,
+    timeout: Option<Duration>,
     client: Client,
 }
 
@@ -220,6 +226,8 @@ impl Postgrest {
             url: url.into(),
             schema: None,
             headers,
+            access_token: None,
+            timeout: None,
             client,
         }
     }
@@ -268,6 +276,114 @@ impl Postgrest {
     ) -> Self {
         self.headers
             .insert_secret(header_name.as_ref(), header_value.as_ref());
+        self
+    }
+
+    /// Returns this client set to get the access token (a JWT) of each
+    /// request from `token`, an async callback. The request then runs as the
+    /// token's user, under its Row Level Security policies. See the
+    /// [access_token spec].
+    ///
+    /// - The callback is called for each request that
+    ///   [`Builder::execute`], [`Builder::execute_raw`] or [`Builder::send`]
+    ///   sends. Its token goes in `Authorization: Bearer <token>`, in place
+    ///   of an `Authorization` header of the client, such as the anon key.
+    ///   Other headers, such as `apikey`, stay.
+    /// - An error of the callback fails the request with
+    ///   [`Error::AccessToken`], and the request is not sent.
+    /// - When PostgREST rejects the token, with `401 Unauthorized` and
+    ///   `WWW-Authenticate: Bearer error="invalid_token"` (an invalid or
+    ///   expired JWT), the callback is called once more, and the request is
+    ///   sent once more with the new token. The second response is the
+    ///   result. Another `401`, such as one a function raises, is the
+    ///   result at once.
+    /// - [`Builder::auth`] sets the token of one request: the callback is
+    ///   not called for it.
+    /// - [`Builder::build`] and [`Builder::into_http`] cannot call an async
+    ///   callback: they return [`Error::AccessToken`] for a request without
+    ///   [`Builder::auth`].
+    ///
+    /// A clone made before, and the builders that already exist, keep their
+    /// token. On wasm32, the callback and its future need not be `Send` or
+    /// `Sync`.
+    ///
+    /// [access_token spec]: https://github.com/supabase/sdk/blob/main/packages/capability-matrix/specs/database/configuration/access_token.md
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// # async fn session_token() -> Result<String, std::io::Error> { Ok(String::new()) }
+    /// let client = Postgrest::new("https://your.supabase.endpoint/rest/v1")
+    ///     .insert_header("apikey", "anon-key")
+    ///     // For example, the access token of the signed-in user, renewed
+    ///     // when it expires.
+    ///     .access_token(|| session_token());
+    /// ```
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn access_token<F, Fut, T, E>(mut self, token: F) -> Self
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = std::result::Result<T, E>> + Send + 'static,
+        T: Into<String>,
+        E: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        self.access_token = Some(AccessToken::new(Arc::new(move || {
+            let token = token();
+            Box::pin(async move { token.await.map(Into::into).map_err(Into::into) })
+        })));
+        self
+    }
+
+    /// Returns this client set to get the access token of each request from
+    /// `token`, an async callback. On wasm32, the callback and its future
+    /// need not be `Send` or `Sync`; otherwise as on other targets.
+    #[cfg(target_arch = "wasm32")]
+    pub fn access_token<F, Fut, T, E>(mut self, token: F) -> Self
+    where
+        F: Fn() -> Fut + 'static,
+        Fut: Future<Output = std::result::Result<T, E>> + 'static,
+        T: Into<String>,
+        E: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        self.access_token = Some(AccessToken::new(Arc::new(move || {
+            let token = token();
+            Box::pin(async move { token.await.map(Into::into).map_err(Into::into) })
+        })));
+        self
+    }
+
+    /// Returns this client set to fail an HTTP request that takes longer
+    /// than `timeout`, from the start of the request to the end of the
+    /// response body, with an [`Error::Request`] that
+    /// [`RequestError::is_timeout`] tells apart.
+    ///
+    /// It works on every target, also on wasm32, where reqwest's client has
+    /// no timeout. It replaces the timeout of a client passed to
+    /// [`Postgrest::with_client`]. It applies to each HTTP request: the
+    /// callback of [`Postgrest::access_token`] is not part of it, and the
+    /// second request of a token renewal gets a timeout of its own. The
+    /// request of [`Builder::into_http`] has no timeout: set it on the
+    /// client that sends it.
+    ///
+    /// On wasm32, `fetch` waits at most about 24.8 days (`i32::MAX`
+    /// milliseconds), and a timeout while the response body is read is an
+    /// [`Error::Request`] that [`RequestError::is_timeout`] does not tell
+    /// apart.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint")
+    ///     .timeout(Duration::from_secs(10));
+    /// ```
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
         self
     }
 
@@ -336,12 +452,15 @@ impl Postgrest {
     }
 
     fn builder(&self, url: String) -> Builder {
-        Builder::with_headers(
+        let mut builder = Builder::with_headers(
             url,
             self.schema.clone(),
             self.headers.clone(),
             self.client.clone(),
-        )
+        );
+        builder.access_token = self.access_token.clone();
+        builder.timeout = self.timeout;
+        builder
     }
 }
 
