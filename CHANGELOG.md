@@ -148,7 +148,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   As the Supabase rpc spec says, the call stays a `POST` when a param
   cannot travel in the query string: a `null`, array or object value, a
   name such as `select` or `limit`, or a value that starts like a filter,
-  such as `eq.x`
+  such as `eq.x`. The same holds for `head()` on a call, and `execute()`
+  then reads only the count
   ([#141](https://github.com/supabase-community/postgrest-rs/issues/141)).
 - `referenced_range(table, low, high)` pages the rows of an embedded table
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)).

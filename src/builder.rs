@@ -718,7 +718,9 @@ impl Builder {
     /// Sends a read as a `HEAD` request: the response has the headers of
     /// the read, such as the count of [`Builder::exact_count`], but no rows.
     /// An insert, upsert, update or delete is sent as it is. An RPC is sent
-    /// with its params in the query string, as with [`Builder::get`].
+    /// with its params in the query string, as with [`Builder::get`]; when a
+    /// param cannot travel there, the call stays a `POST`, and
+    /// [`Builder::execute`] does not read the rows it returns.
     ///
     /// The empty body reads as JSON `null`, so execute it as `()`, as in
     /// `execute_with_count::<()>()`: a `Vec<T>` fails to deserialize, and an
@@ -1615,7 +1617,14 @@ impl Builder {
 
     /// How to read the response to this request.
     fn decoder(&self) -> Decoder {
-        Decoder::new(self.maybe_single, self.is_read())
+        let decoder = Decoder::new(self.maybe_single, self.is_read());
+        // A function call with `head()` may have fallen back to a `POST`,
+        // which returns its rows: they are not read.
+        if self.head && self.rpc {
+            decoder.without_rows()
+        } else {
+            decoder
+        }
     }
 
     /// Sends the PostgREST request and returns the response as it is: a
