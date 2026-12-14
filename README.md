@@ -147,6 +147,25 @@ let csv = client
     .await?;
 ```
 
+### Without Tokio or with another HTTP client
+
+`execute()` sends the request with reqwest, which needs a Tokio runtime. To
+send it another way, for example from a game engine, `into_http()` gives a
+plain `http::Request` and a `Decoder`. The decoder reads the response with
+the same results and errors as `execute()`. Your client must return 4xx and
+5xx responses as responses, not as errors, so the decoder can read
+PostgREST's error:
+
+```rust
+let (request, decoder) = client
+    .from("countries")
+    .select("*")
+    .into_http()?;
+// Send `request` with any HTTP client, for example ureq, and read the
+// whole body into an `http::Response<Vec<u8>>`.
+let countries: Vec<Country> = decoder.decode(&response)?;
+```
+
 ### Errors
 
 `execute()` and `execute_raw()` return an error for a non-2xx response:

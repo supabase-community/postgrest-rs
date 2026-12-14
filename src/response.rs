@@ -2,7 +2,10 @@
 
 use serde::de::DeserializeOwned;
 
-use crate::PostgrestError;
+use crate::{
+    PostgrestError,
+    decode::{self, Decoder},
+};
 
 /// The HTTP response of a PostgREST request, from
 /// [`Builder::execute_raw`](crate::Builder::execute_raw) or
@@ -44,8 +47,7 @@ impl Response {
     /// [`Builder::planned_count`]: crate::Builder::planned_count
     /// [`Builder::estimated_count`]: crate::Builder::estimated_count
     pub fn count(&self) -> Option<u64> {
-        let (_, total) = self.header("content-range")?.split_once('/')?;
-        total.parse().ok()
+        decode::count(self.inner.headers())
     }
 
     /// Reads the body as text.
@@ -70,8 +72,44 @@ impl Response {
         T: DeserializeOwned,
     {
         let bytes = self.inner.bytes().await.map_err(PostgrestError::request)?;
-        let json: &[u8] = if bytes.is_empty() { b"null" } else { &bytes };
-        serde_json::from_slice(json).map_err(PostgrestError::Deserialize)
+        decode::from_json(&bytes)
+    }
+
+    /// Reads the body as `decoder` says, for [`Builder::execute`].
+    ///
+    /// [`Builder::execute`]: crate::Builder::execute
+    pub(crate) async fn decode<T>(
+        self,
+        decoder: Decoder,
+    ) -> Result<(T, Option<u64>), PostgrestError>
+    where
+        T: DeserializeOwned,
+    {
+        let (status, count) = (self.inner.status(), self.count());
+        let body = self.body().await?;
+        decoder.read(status, count, body.as_ref())
+    }
+
+    /// The PostgREST error of a non-success response, for
+    /// [`Builder::execute_raw`].
+    ///
+    /// [`Builder::execute_raw`]: crate::Builder::execute_raw
+    pub(crate) async fn into_error(self) -> PostgrestError {
+        let status = self.inner.status();
+        match self.body().await {
+            Ok(body) => PostgrestError::Api(Box::new(decode::api_error(status, body.as_ref()))),
+            Err(error) => error,
+        }
+    }
+
+    /// Reads the body. The body of an error is read as text, with the
+    /// charset of the response; if it cannot be read, it is empty, so the
+    /// error keeps its status.
+    async fn body(self) -> Result<impl AsRef<[u8]>, PostgrestError> {
+        if self.is_success() {
+            return self.inner.bytes().await.map_err(PostgrestError::request);
+        }
+        Ok(self.inner.text().await.unwrap_or_default().into())
     }
 
     /// The underlying `reqwest` response. An escape hatch: see

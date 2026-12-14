@@ -10,7 +10,7 @@ use serde::{
     de::{DeserializeOwned, IgnoredAny},
 };
 
-use crate::{ApiError, PostgrestError, Response, filter::push_quoted};
+use crate::{Decoder, PostgrestError, Response, filter::push_quoted};
 use reqwest::{
     Client, Method, RequestBuilder,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -1485,21 +1485,8 @@ impl Builder {
     where
         T: DeserializeOwned,
     {
-        let (maybe_single, is_read) = (self.maybe_single, self.is_read());
-        let resp = match self.execute_raw().await {
-            Ok(resp) => resp,
-            Err(PostgrestError::Api(error)) if maybe_single && !is_read && is_no_row(&error) => {
-                return Ok((null()?, None));
-            }
-            Err(error) => return Err(error),
-        };
-        let count = resp.count();
-        let rows = if maybe_single && is_read {
-            at_most_one(&resp.bytes().await?)?
-        } else {
-            resp.json().await?
-        };
-        Ok((rows, count))
+        let decoder = self.decoder();
+        self.send().await?.decode(decoder).await
     }
 
     /// Executes the PostgREST request and returns the response, for a body
@@ -1529,13 +1516,58 @@ impl Builder {
     /// ```
     pub async fn execute_raw(self) -> Result<Response, PostgrestError> {
         let resp = self.send().await?;
-        let status = resp.status();
         if resp.is_success() {
             return Ok(resp);
         }
-        // Keep the status even if the error body cannot be read.
-        let body = resp.text().await.unwrap_or_default();
-        Err(PostgrestError::Api(Box::new(ApiError::new(status, body))))
+        Err(resp.into_error().await)
+    }
+
+    /// Builds the PostgREST request as a plain [`http::Request`], to send
+    /// with another HTTP client or without a Tokio runtime. Read the response
+    /// with the [`Decoder`] that comes with it, which gives the same results
+    /// and errors as [`Builder::execute`].
+    ///
+    /// The request has the method, URL, headers and body that
+    /// [`Builder::execute`] sends. Your client must return a 4xx or 5xx
+    /// response as a response, not as an error (with ureq, set
+    /// `http_status_as_error(false)`), so the decoder can read PostgREST's
+    /// error. Settings of the `reqwest` client of
+    /// [`Postgrest::with_client`](crate::Postgrest::with_client), such as
+    /// its default headers or timeout, do not apply.
+    ///
+    /// Returns [`PostgrestError::Serialize`] if a typed body cannot be
+    /// serialized, and [`PostgrestError::Request`] for an invalid header or
+    /// URL.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::{Postgrest, http};
+    ///
+    /// # fn send(request: http::Request<Vec<u8>>) -> http::Response<Vec<u8>> { unimplemented!() }
+    /// # fn run() -> Result<(), postgrest::PostgrestError> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let (request, decoder) = client
+    ///     .from("users")
+    ///     .select("username")
+    ///     .into_http()?;
+    /// // Send it with any HTTP client, for example ureq.
+    /// let response: http::Response<Vec<u8>> = send(request);
+    /// let users: Vec<serde_json::Value> = decoder.decode(&response)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn into_http(self) -> Result<(http::Request<Vec<u8>>, Decoder), PostgrestError> {
+        let decoder = self.decoder();
+        let request = self.build()?.build().map_err(PostgrestError::request)?;
+        let request = http::Request::try_from(request).map_err(PostgrestError::request)?;
+        let request = request.map(|body| body.as_bytes().unwrap_or_default().to_vec());
+        Ok((request, decoder))
+    }
+
+    /// How to read the response to this request.
+    fn decoder(&self) -> Decoder {
+        Decoder::new(self.maybe_single, self.is_read())
     }
 
     /// Sends the PostgREST request and returns the response as it is: a
@@ -1546,18 +1578,6 @@ impl Builder {
         let resp = self.build()?.send().await;
         resp.map(Response::new).map_err(PostgrestError::request)
     }
-}
-
-/// Whether `error` is PostgREST's answer to a single-object request that
-/// matched no row. Its details read "The result contains 0 rows" (v10:
-/// "Results contain 0 rows, ...").
-fn is_no_row(error: &ApiError) -> bool {
-    error.status == 406
-        && error.code.as_deref() == Some("PGRST116")
-        && error
-            .details
-            .as_deref()
-            .is_some_and(|details| details.contains(" 0 rows"))
 }
 
 /// The query params of a `GET` RPC: each param of the JSON object `body`
@@ -1604,35 +1624,6 @@ fn push_array(out: &mut String, items: Vec<serde_json::Value>) {
         }
     }
     out.push('}');
-}
-
-/// JSON `null` as `T`.
-fn null<T: DeserializeOwned>() -> Result<T, PostgrestError> {
-    serde_json::from_slice(b"null").map_err(PostgrestError::Deserialize)
-}
-
-/// The one row of a [`Builder::maybe_single`] read, or `null` for none.
-/// More than one row is the error PostgREST gives for a single object.
-fn at_most_one<T: DeserializeOwned>(body: &[u8]) -> Result<T, PostgrestError> {
-    if body.is_empty() {
-        return null();
-    }
-    let mut rows: Vec<T> = serde_json::from_slice(body).map_err(PostgrestError::Deserialize)?;
-    match rows.len() {
-        0 => null(),
-        1 => Ok(rows.remove(0)),
-        _ => {
-            let body = serde_json::json!({
-                "code": "PGRST116",
-                "message": "Cannot coerce the result to a single JSON object",
-                "details": "The result contains more than one row",
-            });
-            Err(PostgrestError::Api(Box::new(ApiError::new(
-                406,
-                body.to_string(),
-            ))))
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1903,40 +1894,6 @@ mod tests {
     }
 
     #[test]
-    fn at_most_one_row() {
-        use serde_json::Value;
-
-        assert_eq!(at_most_one::<Option<Value>>(b"").unwrap(), None);
-        assert_eq!(at_most_one::<Option<Value>>(b"[]").unwrap(), None);
-        assert_eq!(
-            at_most_one::<Option<Value>>(br#"[{"id": 1}]"#).unwrap(),
-            Some(serde_json::json!({"id": 1}))
-        );
-        let error = at_most_one::<Option<Value>>(br#"[{"id": 1}, {"id": 2}]"#).unwrap_err();
-        let error = error.api().unwrap();
-        assert_eq!(error.status, 406);
-        assert_eq!(error.code.as_deref(), Some("PGRST116"));
-    }
-
-    #[test]
-    fn is_no_row_reads_the_row_count_in_details() {
-        let error = |status, details: &str| {
-            ApiError::new(
-                status,
-                serde_json::json!({"code": "PGRST116", "details": details}).to_string(),
-            )
-        };
-        assert!(is_no_row(&error(406, "The result contains 0 rows")));
-        assert!(is_no_row(&error(
-            406,
-            "Results contain 0 rows, application/vnd.pgrst.object+json requires 1 row"
-        )));
-        assert!(!is_no_row(&error(406, "The result contains 10 rows")));
-        assert!(!is_no_row(&error(406, "The result contains 2 rows")));
-        assert!(!is_no_row(&error(500, "The result contains 0 rows")));
-    }
-
-    #[test]
     fn single_assert_accept_header() {
         let builder = table_builder().single();
         assert_eq!(
@@ -1968,6 +1925,67 @@ mod tests {
 
     fn table_builder() -> Builder {
         crate::Postgrest::new(BASE_URL).from("table")
+    }
+
+    #[test]
+    fn into_http_sends_what_build_sends() {
+        let client = crate::Postgrest::new(BASE_URL)
+            .schema("private")
+            .insert_header("apikey", "key");
+        let builders = [
+            client
+                .from("users")
+                .select("id")
+                .eq("name", "a b")
+                .auth("token"),
+            client.from("users").insert_raw(r#"{"id":1}"#).exact_count(),
+            client.from("users").select("*").maybe_single().head(),
+            client.rpc_raw("add", r#"{"a":1,"b":[2,3]}"#).get(),
+        ];
+        for builder in builders {
+            let expected = builder.clone().build().unwrap().build().unwrap();
+            let (request, _) = builder.into_http().unwrap();
+            assert_eq!(request.method(), expected.method());
+            assert_eq!(request.uri().to_string(), expected.url().as_str());
+            assert_eq!(request.headers(), expected.headers());
+            let body = expected
+                .body()
+                .and_then(|b| b.as_bytes())
+                .unwrap_or_default();
+            assert_eq!(request.body().as_slice(), body);
+        }
+    }
+
+    #[test]
+    fn into_http_keeps_build_errors() {
+        let header = table_builder().auth("bad\ntoken").into_http().unwrap_err();
+        assert!(
+            matches!(&header, PostgrestError::Request(e) if e.is_builder()),
+            "{header:?}"
+        );
+
+        let body = crate::Postgrest::new(BASE_URL)
+            .rpc_raw("f", "[1]")
+            .get()
+            .into_http()
+            .unwrap_err();
+        assert!(matches!(body, PostgrestError::Serialize(_)), "{body:?}");
+    }
+
+    #[test]
+    fn into_http_decoder_follows_the_request() {
+        let decoder = |builder: Builder| format!("{:?}", builder.into_http().unwrap().1);
+        let expected = |maybe_single, is_read| format!("{:?}", Decoder::new(maybe_single, is_read));
+        assert_eq!(
+            decoder(table_builder().maybe_single()),
+            expected(true, true)
+        );
+        assert_eq!(
+            decoder(table_builder().maybe_single().delete()),
+            expected(true, false)
+        );
+        assert_eq!(decoder(table_builder()), expected(false, true));
+        assert_eq!(decoder(table_builder().delete()), expected(false, false));
     }
 
     #[test]
