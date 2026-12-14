@@ -1,0 +1,4 @@
+# Runs wasm32 tests in Node. Install the runner with the wasm-bindgen version
+# of Cargo.lock: cargo install wasm-bindgen-cli --version <version>
+[target.wasm32-unknown-unknown]
+runner = "wasm-bindgen-test-runner"

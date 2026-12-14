@@ -1,6 +1,9 @@
 //! Insert and upsert options (#93), against the PostgREST of
 //! `tests/db/docker-compose.yml`.
 
+// These tests use Tokio or a native HTTP client; tests/wasm.rs covers wasm32.
+#![cfg(not(target_arch = "wasm32"))]
+
 mod common;
 
 use common::{REST_URL, postgrest_major};

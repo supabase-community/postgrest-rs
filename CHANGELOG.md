@@ -127,6 +127,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   response with the same results and errors as `execute()`
   ([#58](https://github.com/supabase-community/postgrest-rs/issues/58)).
   `postgrest::http` re-exports the `http` version the crate uses.
+- The crate builds and is tested on `wasm32-unknown-unknown`, where reqwest
+  uses the JavaScript `fetch`
+  ([#43](https://github.com/supabase-community/postgrest-rs/issues/43)).
 
 ### Fixed
 

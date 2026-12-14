@@ -144,9 +144,19 @@ impl RequestError {
         self.0.is_timeout()
     }
 
-    /// Whether the connection to the server failed.
+    /// Whether the connection to the server failed. Always `false` on
+    /// `wasm32-unknown-unknown`, where reqwest uses `fetch`, which does not
+    /// tell why a request failed.
     pub fn is_connect(&self) -> bool {
-        self.0.is_connect()
+        // The targets where reqwest uses `fetch` and has no `is_connect`.
+        #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
+        {
+            self.0.is_connect()
+        }
+        #[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
+        {
+            false
+        }
     }
 
     /// Whether the request could not be built, for example because of an

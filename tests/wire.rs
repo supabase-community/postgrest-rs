@@ -3,6 +3,9 @@
 //!
 //! The integration tests in `client.rs` need a running PostgREST; these do not.
 
+// These tests use Tokio or a native HTTP client; tests/wasm.rs covers wasm32.
+#![cfg(not(target_arch = "wasm32"))]
+
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};

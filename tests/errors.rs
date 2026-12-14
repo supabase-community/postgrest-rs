@@ -1,6 +1,9 @@
 //! PostgREST errors from `execute()`, against a running PostgREST (see
 //! `tests/db`).
 
+// These tests use Tokio or a native HTTP client; tests/wasm.rs covers wasm32.
+#![cfg(not(target_arch = "wasm32"))]
+
 mod common;
 
 use common::{REST_URL, api_error};

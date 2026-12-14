@@ -140,3 +140,48 @@ jobs:
 
       - name: Run tests
         run: cargo test --all-features
+
+  wasm:
+    name: Wasm (PostgREST v14.18)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the stack
+        run: docker compose -f ./tests/db/docker-compose.yml up -d
+
+      - name: Set up toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # The test runner must have the exact wasm-bindgen version of the lockfile.
+      - name: Read wasm-bindgen version
+        id: wasm-bindgen
+        run: |
+          version=$(cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown \
+            | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')
+          test -n "$version" || { echo "::error::wasm-bindgen is not in the lockfile"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen-test-runner
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+
+      - name: Run clippy
+        run: cargo clippy --target wasm32-unknown-unknown --lib --tests --all-features -- -D warnings
+
+      - name: Wait for PostgREST
+        run: timeout 120 sh -c 'until curl -sf http://localhost:3000/users > /dev/null; do sleep 2; done'
+
+      # .cargo/config.toml sets the runner. Node has a global `fetch`, which
+      # reqwest uses on wasm32.
+      - name: Run tests in Node
+        run: cargo test --target wasm32-unknown-unknown --lib --tests --all-features
