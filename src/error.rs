@@ -7,6 +7,11 @@ use serde_json::Value;
 
 /// The error of this crate: from [`Builder::execute`](crate::Builder::execute)
 /// and the other methods that send or build a request.
+///
+/// `Display` shows the message of the wrapped error, and
+/// [`source`](std::error::Error::source) goes on with that error's own
+/// source, so a reporter such as `anyhow` prints each message once. To read
+/// the wrapped error itself, match the variant.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
@@ -144,12 +149,13 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // `Display` shows the wrapped error's message: see the doc of `Error`.
         match self {
-            Error::Request(e) => Some(e),
-            Error::Api(e) => Some(e.as_ref()),
-            Error::Serialize(e) => Some(e.as_ref()),
-            Error::Deserialize(e) => Some(e),
-            Error::AccessToken(e) => Some(e.as_ref()),
+            Error::Request(e) => e.source(),
+            Error::Api(e) => e.source(),
+            Error::Serialize(e) => e.source(),
+            Error::Deserialize(e) => e.source(),
+            Error::AccessToken(e) => e.source(),
             Error::DryRunUnconfirmed => None,
         }
     }
@@ -208,7 +214,7 @@ impl fmt::Display for RequestError {
 
 impl std::error::Error for RequestError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
+        self.0.source()
     }
 }
 

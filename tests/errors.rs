@@ -7,6 +7,8 @@
 mod common;
 
 use common::{REST_URL, RLS_TESTER_JWT, api_error};
+use std::error::Error;
+
 use postgrest::{Builder, Postgrest};
 
 #[tokio::test]
@@ -84,4 +86,103 @@ async fn api_error_status_is_a_status_code() -> postgrest::Result<()> {
     let resp = single_with_no_rows().send().await?;
     assert_eq!(resp.status(), StatusCode::NOT_ACCEPTABLE);
     Ok(())
+}
+
+/// `error` and each of its sources, in order.
+fn chain<'a>(error: &'a (dyn Error + 'static)) -> impl Iterator<Item = &'a (dyn Error + 'static)> {
+    std::iter::successors(Some(error), |&e| e.source())
+}
+
+/// Error reporters such as `anyhow` print `error` and then each source. A
+/// source whose message the error already shows prints the message twice.
+#[track_caller]
+fn assert_each_message_once(error: &(dyn Error + 'static)) {
+    let messages: Vec<String> = chain(error).map(ToString::to_string).collect();
+    for pair in messages.windows(2) {
+        assert!(
+            !pair[0].contains(&pair[1]),
+            "{:?} repeats its source {:?}; whole chain: {messages:#?}",
+            pair[0],
+            pair[1],
+        );
+    }
+}
+
+#[tokio::test]
+async fn api_error_message_is_shown_once() {
+    let error = single_with_no_rows()
+        .execute::<serde_json::Value>()
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("PGRST116"), "{error}");
+    assert_each_message_once(&error);
+}
+
+#[tokio::test]
+async fn deserialize_error_message_is_shown_once() {
+    let error = Postgrest::new(REST_URL)
+        .from("users")
+        .select("username")
+        .execute::<Vec<i64>>()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, postgrest::Error::Deserialize(_)),
+        "{error:?}"
+    );
+    assert_each_message_once(&error);
+}
+
+#[tokio::test]
+async fn serialize_error_message_is_shown_once() {
+    let error = Postgrest::new(REST_URL)
+        .from("users")
+        .insert(&5)
+        .execute::<()>()
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, postgrest::Error::Serialize(_)), "{error:?}");
+    assert_each_message_once(&error);
+}
+
+#[tokio::test]
+async fn access_token_error_message_is_shown_once() {
+    let error = Postgrest::new(REST_URL)
+        .access_token(|| async { Err::<String, _>(std::io::Error::other("no session")) })
+        .from("users")
+        .select("username")
+        .execute::<serde_json::Value>()
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("no session"), "{error}");
+    assert_each_message_once(&error);
+}
+
+#[tokio::test]
+async fn connection_error_message_is_shown_once() {
+    // A port that nothing listens on.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let error = Postgrest::new(format!("http://127.0.0.1:{port}"))
+        .retry(false)
+        .from("users")
+        .execute::<serde_json::Value>()
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, postgrest::Error::Request(_)), "{error:?}");
+    assert_each_message_once(&error);
+    // The cause stays reachable.
+    let io = chain(&error).find_map(|e| e.downcast_ref::<std::io::Error>());
+    assert_eq!(
+        io.map(std::io::Error::kind),
+        Some(std::io::ErrorKind::ConnectionRefused)
+    );
 }
