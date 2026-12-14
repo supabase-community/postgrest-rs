@@ -248,6 +248,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   README, the CHANGELOG and the licenses, plus the files cargo adds. The crates.io categories are `database`,
   `api-bindings` and `web-programming::http-client`
   ([#150](https://github.com/supabase-community/postgrest-rs/issues/150)).
+- Compile-time tests check that the public types are `Send + Sync` and
+  that the futures of `execute`, `execute_with_count`, `execute_raw`, `send`
+  and `Response` are `Send`, so they keep working with `tokio::spawn`
+  ([#149](https://github.com/supabase-community/postgrest-rs/issues/149)).
 - Releases are made with release-plz, and this changelog is kept from now on.
 
 ## 1.6.0 and earlier
