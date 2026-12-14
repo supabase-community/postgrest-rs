@@ -116,8 +116,14 @@ struct Prefer {
 
 impl Prefer {
     /// The header value. A read sends only the count part, and only a
-    /// request that can `limit` changes sends `max_affected`.
-    fn header_value(&self, is_read: bool, limit: bool) -> Option<HeaderValue> {
+    /// request that can `limit` changes sends `max_affected`. A write with
+    /// `select_rows` (a `select` on a table write) asks for the written rows,
+    /// unless `return_` says otherwise; without either, PostgREST's default
+    /// (no rows) applies.
+    fn header_value(&self, is_read: bool, limit: bool, select_rows: bool) -> Option<HeaderValue> {
+        let return_ = self
+            .return_
+            .or(select_rows.then(|| Returning::Representation.prefer()));
         let resolution = self.resolution.map(|r| {
             if self.ignore_duplicates {
                 "ignore-duplicates"
@@ -128,7 +134,7 @@ impl Prefer {
         let max_affected = self.max_affected.filter(|_| limit);
         let max_affected_text = max_affected.map(|n| n.to_string());
         let parts = [
-            ("return", self.return_),
+            ("return", return_),
             ("resolution", resolution),
             ("missing", self.missing),
             ("count", self.count),
@@ -159,8 +165,7 @@ impl Prefer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Returning {
-    /// The written rows (`Prefer: return=representation`), as
-    /// [`Builder::select`] asks for on a write.
+    /// The written rows (`Prefer: return=representation`).
     Representation,
     /// No body (`Prefer: return=minimal`), PostgREST's default.
     Minimal,
@@ -434,7 +439,9 @@ impl Builder {
     /// On an insert, upsert, update or delete, `select` also asks PostgREST
     /// for the written rows, with these columns
     /// (`Prefer: return=representation`). Without it, a write returns no
-    /// rows: read its result with `execute::<()>()`.
+    /// rows: read its result with `execute::<()>()`. On a function call
+    /// ([`Postgrest::rpc`](crate::Postgrest::rpc)), it only picks the columns
+    /// of the result.
     ///
     /// # Note
     ///
@@ -1035,8 +1042,6 @@ impl Builder {
     /// Performs an upsert of a serializable `body` into the table: the rows
     /// that conflict with an existing row update it. See [`Builder::insert`].
     ///
-    /// It returns no rows. To get the written rows, add [`Builder::select`].
-    ///
     /// A conflicting row is updated. To keep the existing row instead, add
     /// [`Builder::ignore_duplicates`].
     ///
@@ -1394,14 +1399,11 @@ impl Builder {
             };
             self.headers.insert_user(key, &schema);
         }
-        if !is_read && !self.rpc && self.query_mut("select").is_some() {
-            // A select on a write asks for the written rows. Without one,
-            // PostgREST's default (no rows) applies.
-            self.prefer
-                .return_
-                .get_or_insert(Returning::Representation.prefer());
-        }
-        if let Some(prefer) = self.prefer.header_value(is_read, self.can_limit()) {
+        let select_rows = !self.rpc && self.query_mut("select").is_some();
+        if let Some(prefer) = self
+            .prefer
+            .header_value(is_read, self.can_limit(), select_rows)
+        {
             self.headers.map.insert("Prefer", prefer);
         }
         if is_read && self.maybe_single && self.query_mut("limit").is_none() {

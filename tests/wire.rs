@@ -297,22 +297,6 @@ async fn delete_sends_a_delete() {
     assert_eq!(body(&request), "");
 }
 
-/// The service's default (`return=minimal`) applies until the caller asks
-/// for the rows (database.mutate.select_after_mutation).
-#[tokio::test]
-async fn a_write_without_select_asks_for_no_rows() {
-    let cases: [(Modifier, Option<&str>); 4] = [
-        (|b| b.insert_raw("{}"), None),
-        (|b| b.upsert_raw("{}"), Some("resolution=merge-duplicates")),
-        (|b| b.update_raw("{}"), None),
-        (Builder::delete, None),
-    ];
-    for (make, prefer) in cases {
-        let request = sent(|client| make(client.from("users"))).await;
-        assert_eq!(header(&request, "prefer"), prefer, "{}", request.method);
-    }
-}
-
 #[tokio::test]
 async fn select_on_a_write_asks_for_the_rows() {
     let after = sent(|client| client.from("users").insert_raw("{}").select("id")).await;

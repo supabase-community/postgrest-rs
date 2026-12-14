@@ -23,7 +23,6 @@ async fn delete_users(prefix: &str) -> Result<(), PostgrestError> {
         .from("users")
         .like("username", format!("{prefix}%"))
         .delete()
-        .returning(Returning::Minimal)
         .execute::<()>()
         .await
 }
