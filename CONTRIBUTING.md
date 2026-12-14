@@ -68,8 +68,8 @@ next version, and groups them in the changelog as set in `release-plz.toml`:
 
 ## Branches
 
-Open PRs against the default branch. It moves from `master` to `main`, see
-the README.
+Open PRs against `main`, the default branch. `master` is a read-only mirror
+of `main`; see the README.
 
 ## License
 
