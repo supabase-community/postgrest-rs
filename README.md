@@ -174,6 +174,16 @@ let countries: Vec<Country> = decoder.decode(&response)?;
 
 Check out the [API docs](https://docs.rs/postgrest) for more info!
 
+## WebAssembly
+
+The crate builds for `wasm32-unknown-unknown`. There, reqwest sends requests
+with the JavaScript `fetch`, so no Tokio runtime is needed and the API is the
+same. CI runs the wasm tests in Node against PostgREST. In a browser, the
+server's CORS rules apply.
+
+On wasm32, `RequestError::is_connect()` is always `false`: `fetch` does not
+tell why a request failed.
+
 ## Minimum supported Rust version
 
 The MSRV is Rust 1.85 (`rust-version` in `Cargo.toml`), the minimum of

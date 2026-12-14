@@ -144,9 +144,10 @@ impl RequestError {
         self.0.is_timeout()
     }
 
-    /// Whether the connection to the server failed.
+    /// Whether the connection to the server failed. Always `false` on
+    /// `wasm32`, where `fetch` does not tell why a request failed.
     pub fn is_connect(&self) -> bool {
-        self.0.is_connect()
+        is_connect(&self.0)
     }
 
     /// Whether the request could not be built, for example because of an
@@ -166,6 +167,16 @@ impl RequestError {
     pub fn as_reqwest(&self) -> &reqwest::Error {
         &self.0
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_connect(error: &reqwest::Error) -> bool {
+    error.is_connect()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn is_connect(_: &reqwest::Error) -> bool {
+    false
 }
 
 impl fmt::Display for RequestError {
