@@ -1,0 +1,5 @@
+external_id,date,amount,category,merchant,note,tags
+tx-1001,2026-12-02,23.40,food,Lidl,weekly shop,home
+tx-1002,2026-12-05,15.00,software,"Smith, Jones & Co (Ltd.)","domain renewal ""example.dev""",work;infra
+tx-1003,2026-12-07,310.00,travel,Lufthansa,flight to Lisbon,work;offsite
+tx-1004,2026-12-08,7.99,other,"O'Brien's Pub",,
