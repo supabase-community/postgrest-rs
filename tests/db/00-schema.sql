@@ -67,6 +67,12 @@ RETURNS text AS $$
   SELECT current_setting('request.headers', true)::json->>name;
 $$ LANGUAGE SQL STABLE;
 
+-- A numeric with more digits than an f64 holds, for the precision test
+CREATE FUNCTION public.precise_number()
+RETURNS numeric AS $$
+  SELECT 12345678901234567890.0123456789::numeric;
+$$ LANGUAGE SQL IMMUTABLE;
+
 -- A slow call, for timeout tests
 CREATE FUNCTION public.sleep(seconds float)
 RETURNS void AS $$
