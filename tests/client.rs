@@ -567,6 +567,9 @@ async fn not_negates_a_filter() -> Result<(), Box<dyn Error>> {
         rows.iter().all(|row| row["username"] != "supabot"),
         "{rows:?}"
     );
+    Ok(())
+}
+
 /// Over `GET`, PostgREST reads `eq.supabot` as a filter and the argument is
 /// lost (404, `PGRST202`), so the call falls back to `POST`.
 #[tokio::test]
