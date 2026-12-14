@@ -39,25 +39,23 @@ pub(crate) async fn send(client: &Client, request: Request) -> crate::Result<Res
                 .insert("X-Retry-Count", HeaderValue::from(retries));
         }
         let outcome = client.execute(attempt).await;
-        let retry_after = match &outcome {
-            Ok(resp) if is_transient(resp.status()) => Some(
-                resp.headers()
-                    .get(http::header::RETRY_AFTER)
-                    .and_then(|value| value.to_str().ok()),
-            ),
-            Err(error) if is_network_failure(error) => Some(None),
-            _ => None,
+        let transient = match &outcome {
+            Ok(resp) => is_transient(resp.status()),
+            Err(error) => is_network_failure(error),
         };
-        let wait = retry_after
-            .filter(|_| retries + 1 < MAX_ATTEMPTS)
-            .and_then(|retry_after| delay(retries + 1, retry_after, now(), random()));
+        let retry_after = outcome
+            .as_ref()
+            .ok()
+            .and_then(|resp| resp.headers().get(http::header::RETRY_AFTER))
+            .and_then(|value| value.to_str().ok());
+        let wait = (transient && retries + 1 < MAX_ATTEMPTS)
+            .then(|| delay(retries + 1, retry_after, now(), random()))
+            .flatten();
         let Some(wait) = wait else {
             return outcome.map(Response::new).map_err(Error::request);
         };
-        if let Ok(resp) = outcome {
-            // Read the body, so the connection can be used again.
-            let _ = resp.bytes().await;
-        }
+        // Drop a retried response unread: its body may never end.
+        drop(outcome);
         sleep(wait).await;
         retries += 1;
     }
@@ -87,13 +85,15 @@ fn is_network_failure(error: &reqwest::Error) -> bool {
 fn delay(retry: u32, retry_after: Option<&str>, now: SystemTime, random: f64) -> Option<Duration> {
     let asked = retry_after.and_then(|value| {
         let value = value.trim();
-        match value.parse::<u64>() {
-            Ok(seconds) => Some(Duration::from_secs(seconds)),
-            Err(_) => httpdate::parse_http_date(value)
-                .ok()?
-                .duration_since(now)
-                .ok(),
+        if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+            // Delta-seconds; too many for a `u64` is over 30 s too.
+            let seconds = value.parse().unwrap_or(u64::MAX);
+            return Some(Duration::from_secs(seconds));
         }
+        httpdate::parse_http_date(value)
+            .ok()?
+            .duration_since(now)
+            .ok()
     });
     match asked {
         Some(wait) if wait > MAX_WAIT => None,
@@ -105,41 +105,43 @@ fn delay(retry: u32, retry_after: Option<&str>, now: SystemTime, random: f64) ->
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn now() -> SystemTime {
-    SystemTime::now()
+// The targets where reqwest uses the JavaScript `fetch` (as in
+// `RequestError::is_connect`) use JavaScript's clock, random numbers and
+// timer; the others run on Tokio, as reqwest's native client does.
+#[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
+use js::{now, random, sleep};
+#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
+use native::{now, random, sleep};
+
+#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
+mod native {
+    use std::{
+        hash::{BuildHasher, Hasher},
+        time::{Duration, SystemTime},
+    };
+
+    pub(super) fn now() -> SystemTime {
+        SystemTime::now()
+    }
+
+    /// A random number from 0 to 1. A new `RandomState` has random keys, so
+    /// clients that lost the same connection wait for different times.
+    pub(super) fn random() -> f64 {
+        let bits = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        (bits >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    pub(super) async fn sleep(wait: Duration) {
+        tokio::time::sleep(wait).await;
+    }
 }
 
-/// `SystemTime::now` panics on wasm32-unknown-unknown.
-#[cfg(target_arch = "wasm32")]
-fn now() -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_millis(js_sys::Date::now() as u64)
-}
+#[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
+mod js {
+    use std::time::{Duration, SystemTime};
 
-/// A random number from 0 to 1. A new `RandomState` has random keys, so
-/// clients that lost the same connection wait for different times.
-#[cfg(not(target_arch = "wasm32"))]
-fn random() -> f64 {
-    use std::hash::{BuildHasher, Hasher};
-
-    let bits = std::collections::hash_map::RandomState::new()
-        .build_hasher()
-        .finish();
-    (bits >> 11) as f64 / (1u64 << 53) as f64
-}
-
-#[cfg(target_arch = "wasm32")]
-fn random() -> f64 {
-    js_sys::Math::random()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-async fn sleep(wait: Duration) {
-    tokio::time::sleep(wait).await;
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn sleep(wait: Duration) {
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen]
@@ -148,12 +150,23 @@ async fn sleep(wait: Duration) {
         fn set_timeout(callback: &js_sys::Function, milliseconds: i32) -> JsValue;
     }
 
-    // A wait is at most 30 seconds, so the milliseconds fit an `i32`.
-    let milliseconds = wait.as_millis() as i32;
-    let promise = js_sys::Promise::new(&mut |resolve, _| {
-        set_timeout(&resolve, milliseconds);
-    });
-    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+    /// `SystemTime::now` panics here.
+    pub(super) fn now() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_millis(js_sys::Date::now() as u64)
+    }
+
+    pub(super) fn random() -> f64 {
+        js_sys::Math::random()
+    }
+
+    pub(super) async fn sleep(wait: Duration) {
+        // A wait is at most 30 seconds, so the milliseconds fit an `i32`.
+        let milliseconds = wait.as_millis() as i32;
+        let promise = js_sys::Promise::new(&mut |resolve, _| {
+            set_timeout(&resolve, milliseconds);
+        });
+        let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+    }
 }
 
 #[cfg(test)]
@@ -214,6 +227,8 @@ mod tests {
     fn retry_after_over_30_seconds_stops() {
         assert_eq!(delay(1, Some("31"), NOW, 0.5), None);
         assert_eq!(delay(1, Some(&date(60 * SECOND)), NOW, 0.5), None);
+        // Too many seconds for a `u64` is still over 30 s.
+        assert_eq!(delay(1, Some("99999999999999999999"), NOW, 0.5), None);
     }
 
     /// `0`, a past date and a value that does not parse carry no usable
@@ -226,6 +241,8 @@ mod tests {
         assert_eq!(delay(2, Some(&past), later, 0.5), Some(SECOND));
         assert_eq!(delay(2, Some("soon"), NOW, 0.5), Some(SECOND));
         assert_eq!(delay(2, Some("-1"), NOW, 0.5), Some(SECOND));
+        // Delta-seconds are digits only.
+        assert_eq!(delay(2, Some("+5"), NOW, 0.5), Some(SECOND));
     }
 
     #[test]

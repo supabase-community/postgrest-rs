@@ -30,12 +30,12 @@ httpdate = "1"
 
 # The timer of the automatic retries. reqwest's native client runs on Tokio
 # already.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))'.dependencies]
 tokio = { version = "1", default-features = false, features = ["time"] }
 
-# The timer and the random waits of the automatic retries; reqwest's wasm32
-# client uses these crates already.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The timer and the random waits of the automatic retries where reqwest uses
+# `fetch`; its client there uses these crates already.
+[target.'cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))'.dependencies]
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

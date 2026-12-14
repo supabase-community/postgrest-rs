@@ -407,7 +407,9 @@ impl Postgrest {
     /// [`Builder::retry`] replaces this switch for one request. Retries
     /// apply to [`Builder::execute`], [`Builder::send`] and the other send
     /// methods; the request of [`Builder::into_http`] is sent once by your
-    /// own client. Drop the future to cancel a request, waits included.
+    /// own client. The request sent again after the token renewal of
+    /// [`Postgrest::access_token`] gets attempts of its own. Drop the
+    /// future to cancel a request, waits included.
     ///
     /// # Example
     ///
