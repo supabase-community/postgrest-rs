@@ -1023,6 +1023,8 @@ impl Builder {
 
     /// Performs an INSERT of the `body`, a JSON string, into the table.
     ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
+    ///
     /// # Example
     ///
     /// ```
@@ -1251,6 +1253,8 @@ impl Builder {
 
     /// Performs an UPDATE using the `body`, a JSON string, on the table.
     ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
+    ///
     /// # Example
     ///
     /// ```
@@ -1441,9 +1445,10 @@ impl Builder {
     /// Executes the PostgREST request and deserializes the JSON response body
     /// into `T`.
     ///
-    /// Use `Vec<T>` for most requests, `T` with [`Builder::single`], and
+    /// Use `Vec<T>` for rows, `T` with [`Builder::single`], and `()` or
     /// [`serde::de::IgnoredAny`] to ignore the body. An empty body
-    /// deserializes as JSON `null`.
+    /// deserializes as JSON `null`: an insert, upsert, update or delete has
+    /// one unless you add [`Builder::select`], so read it as `()`.
     ///
     /// A typed body (from [`Builder::insert`], [`Builder::update`],
     /// [`Builder::upsert`] or [`Postgrest::rpc`](crate::Postgrest::rpc)) that

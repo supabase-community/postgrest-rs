@@ -117,8 +117,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#93](https://github.com/supabase-community/postgrest-rs/issues/93)):
   `ignore_duplicates()` for upserts, `default_to_null(false)` for inserts
   that leave columns out (PostgREST 11+), and
-  `returning(Returning::Minimal | HeadersOnly)` for writes that need no
-  body.
+  `returning(Returning::HeadersOnly)` for the `Location` of an inserted
+  row.
 - `head()` sends a read as a `HEAD` request. `execute_with_count()` and
   `Response::count()` read the total of `Content-Range`, so
   `exact_count().head().execute_with_count::<()>()` gets a count without rows
