@@ -135,6 +135,7 @@ use serde::Serialize;
 /// A clone shares the HTTP client and its connection pool, and copies the
 /// URL, the schema and the headers.
 #[derive(Clone, Debug)]
+#[must_use = "a Postgrest client does nothing until you build a request with `from` or `rpc`"]
 pub struct Postgrest {
     url: String,
     schema: Option<String>,
@@ -213,11 +214,9 @@ impl Postgrest {
         }
     }
 
-    /// Switches the schema.
-    ///
-    /// # Note
-    ///
-    /// You can only switch schemas before you call `from` or `rpc`.
+    /// Returns a client for the schema `schema`: the requests it builds read
+    /// and write that schema. It changes the clients made from it, not the
+    /// builders that already exist.
     ///
     /// # Example
     ///
@@ -225,7 +224,8 @@ impl Postgrest {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("http://your.postgrest.endpoint");
-    /// client.schema("private");
+    /// let private = client.clone().schema("private");
+    /// private.from("secrets");
     /// ```
     pub fn schema<T>(mut self, schema: T) -> Self
     where
@@ -506,3 +506,25 @@ mod tests {
         );
     }
 }
+
+/// Dropping a builder value is a warning, so a call such as
+/// `client.schema("private");` cannot be lost:
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// let client = postgrest::Postgrest::new("http://localhost:3000");
+/// client.from("users").select("*");
+/// ```
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// let client = postgrest::Postgrest::new("http://localhost:3000");
+/// client.schema("private");
+/// ```
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// postgrest::OrderOptions::default().descending();
+/// ```
+#[cfg(doctest)]
+pub struct MustUse;

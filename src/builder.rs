@@ -78,6 +78,7 @@ impl Headers {
 /// or [`Builder::send`] to get the response, or get the `reqwest` request with
 /// [`Builder::build`].
 #[derive(Clone, Debug)]
+#[must_use = "a Builder sends nothing until you call `execute`, `execute_raw` or `send`"]
 pub struct Builder {
     method: Method,
     url: String,
@@ -225,6 +226,7 @@ fn param_key<'a>(table: Option<&str>, key: &'a str) -> Cow<'a, str> {
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
+#[must_use]
 pub struct OrderOptions {
     descending: bool,
     nulls_first: Option<bool>,
@@ -293,6 +295,7 @@ pub enum PlanFormat {
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
+#[must_use]
 pub struct ExplainOptions {
     format: PlanFormat,
     analyze: bool,

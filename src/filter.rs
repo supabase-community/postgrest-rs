@@ -15,6 +15,7 @@ use crate::Builder;
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[must_use]
 pub struct TextSearchOptions {
     /// The PostgREST operator of the parser, such as `wfts`.
     operator: &'static str,
