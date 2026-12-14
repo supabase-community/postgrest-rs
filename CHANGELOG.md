@@ -196,6 +196,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `filter(column, operator, value)` for any PostgREST operator, and
   `match_(pairs)` for an `eq` filter on each pair
   ([#95](https://github.com/supabase-community/postgrest-rs/issues/95)).
+- `dry_run()` runs a request and rolls it back (`Prefer: tx=rollback`)
+  ([#152](https://github.com/supabase-community/postgrest-rs/issues/152)).
+  The server must allow it with `db-tx-end = commit-allow-override`:
+  PostgREST's default ignores it and commits. So when PostgREST does not
+  confirm the rollback in `Preference-Applied`, `execute()` and
+  `execute_raw()` return the new `Error::DryRunUnconfirmed`, as supabase-py
+  does.
+- `strip_nulls()` leaves out the `null` fields of JSON results
+  (`nulls=stripped`, PostgREST 11.2+)
+  ([#152](https://github.com/supabase-community/postgrest-rs/issues/152)).
 - `max_affected(n)` makes an update or delete that would change more than
   `n` rows fail and change nothing (PostgREST 13+)
   ([#96](https://github.com/supabase-community/postgrest-rs/issues/96)).

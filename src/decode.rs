@@ -22,6 +22,9 @@ pub struct Decoder {
     /// Set by `head()` on a function call: read the body of a success as
     /// empty, also when the call was sent as a `POST`.
     without_rows: bool,
+    /// Set by `dry_run()`: a success without a confirmed rollback is an
+    /// error.
+    dry_run: bool,
 }
 
 /// What the body of a successful response holds.
@@ -46,7 +49,15 @@ impl Decoder {
         Decoder {
             shape,
             without_rows: false,
+            dry_run: false,
         }
+    }
+
+    /// Reads a success whose rollback PostgREST did not confirm as
+    /// [`Error::DryRunUnconfirmed`].
+    pub(crate) fn dry_run(mut self) -> Self {
+        self.dry_run = true;
+        self
     }
 
     /// Reads the body of a success as empty, as for a `HEAD` request.
@@ -80,7 +91,7 @@ impl Decoder {
     {
         self.read(
             response.status(),
-            content_range(response.headers()),
+            response.headers(),
             response.body().as_ref(),
         )
     }
@@ -88,15 +99,19 @@ impl Decoder {
     pub(crate) fn read<T: DeserializeOwned>(
         &self,
         status: StatusCode,
-        content_range: Option<&str>,
+        headers: &HeaderMap,
         body: &[u8],
     ) -> crate::Result<(T, Option<u64>)> {
+        let content_range = content_range(headers);
         if !status.is_success() {
             let error = api_error(status, body);
             if self.shape == Shape::MaybeSingleWrite && is_no_row(&error) {
                 return Ok((null()?, None));
             }
             return Err(Error::Api(Box::new(error)));
+        }
+        if self.dry_run {
+            check_rollback(headers)?;
         }
         let body = if self.without_rows { &[][..] } else { body };
         let rows = match self.shape {
@@ -112,9 +127,31 @@ pub(crate) fn api_error(status: StatusCode, body: &[u8]) -> ApiError {
     ApiError::new(status, String::from_utf8_lossy(body).into_owned())
 }
 
+/// The first value of header `name`, if it is visible ASCII.
+pub(crate) fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok()
+}
+
 /// The `Content-Range` header, such as `0-24/3573`.
 pub(crate) fn content_range(headers: &HeaderMap) -> Option<&str> {
-    headers.get("content-range")?.to_str().ok()
+    header(headers, "content-range")
+}
+
+/// [`Error::DryRunUnconfirmed`] unless the `Preference-Applied` header,
+/// such as `return=representation, tx=rollback`, confirms the rollback of a
+/// dry run. Every line counts, in case a proxy splits the header.
+pub(crate) fn check_rollback(headers: &HeaderMap) -> crate::Result<()> {
+    let rolled_back = headers
+        .get_all("preference-applied")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|preference| preference.trim() == "tx=rollback");
+    if rolled_back {
+        Ok(())
+    } else {
+        Err(Error::DryRunUnconfirmed)
+    }
 }
 
 /// The total number of rows in a `Content-Range` (`0-24/3573` or `*/3573`).
@@ -215,7 +252,48 @@ mod tests {
     const TABLE: Decoder = Decoder {
         shape: Shape::Json,
         without_rows: false,
+        dry_run: false,
     };
+
+    /// PostgREST lists `tx=rollback` in `Preference-Applied` only when it
+    /// rolled back; with `db-tx-end = commit`, it commits.
+    #[test]
+    fn a_dry_run_without_a_rollback_is_an_error() {
+        let dry_run = TABLE.dry_run();
+        let rolled_back = response(
+            201,
+            &[("preference-applied", "return=representation, tx=rollback")],
+            "[]",
+        );
+        let committed = response(
+            201,
+            &[("preference-applied", "return=representation")],
+            "[]",
+        );
+
+        assert!(dry_run.decode::<Value, _>(&rolled_back).is_ok());
+        let error = dry_run.decode::<Value, _>(&committed).unwrap_err();
+        assert!(matches!(error, Error::DryRunUnconfirmed), "{error:?}");
+        assert!(matches!(
+            dry_run.decode::<Value, _>(&response(201, &[], "[]")),
+            Err(Error::DryRunUnconfirmed)
+        ));
+        // A proxy may split the header into lines.
+        let split = response(
+            201,
+            &[
+                ("preference-applied", "return=representation"),
+                ("preference-applied", "tx=rollback"),
+            ],
+            "[]",
+        );
+        assert!(dry_run.decode::<Value, _>(&split).is_ok());
+        // Without `dry_run`, the header does not matter.
+        assert!(TABLE.decode::<Value, _>(&committed).is_ok());
+        // An error response is the API error, as without `dry_run`.
+        let failed = dry_run.decode::<Value, _>(&response(400, &[], "{}"));
+        assert!(matches!(failed, Err(Error::Api(_))));
+    }
 
     #[test]
     fn decodes_json_rows() {

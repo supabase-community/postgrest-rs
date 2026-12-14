@@ -36,7 +36,11 @@ impl Response {
     /// repeated header, or a value with other bytes, use
     /// [`Response::into_reqwest`].
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.inner.headers().get(name)?.to_str().ok()
+        decode::header(self.inner.headers(), name)
+    }
+
+    pub(crate) fn headers(&self) -> &reqwest::header::HeaderMap {
+        self.inner.headers()
     }
 
     /// The total number of rows, from the `Content-Range` header (`0-24/3573`
@@ -79,14 +83,14 @@ impl Response {
     /// Reads the body as `decoder` says, for [`Builder::execute`].
     ///
     /// [`Builder::execute`]: crate::Builder::execute
-    pub(crate) async fn decode<T>(self, decoder: Decoder) -> crate::Result<(T, Option<u64>)>
+    pub(crate) async fn decode<T>(mut self, decoder: Decoder) -> crate::Result<(T, Option<u64>)>
     where
         T: DeserializeOwned,
     {
         let status = self.inner.status();
-        let content_range = decode::content_range(self.inner.headers()).map(str::to_owned);
+        let headers = std::mem::take(self.inner.headers_mut());
         let body = self.body().await?;
-        decoder.read(status, content_range.as_deref(), body.as_ref())
+        decoder.read(status, &headers, body.as_ref())
     }
 
     /// The PostgREST error of a non-success response, for
