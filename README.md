@@ -171,7 +171,7 @@ let countries: Vec<Country> = decoder.decode(&response)?;
 ### Errors
 
 `execute()` and `execute_raw()` return an error for a non-2xx response:
-`PostgrestError::Api`, with PostgREST's `code`, `message`, `details` and
+`postgrest::Error::Api`, with PostgREST's `code`, `message`, `details` and
 `hint`. Use `send()` to get the response as it is, whatever its status.
 
 Check out the [API docs](https://docs.rs/postgrest) for more info!

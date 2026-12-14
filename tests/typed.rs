@@ -4,7 +4,7 @@
 mod common;
 
 use common::{REST_URL, api_error};
-use postgrest::{Postgrest, PostgrestError};
+use postgrest::Postgrest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -28,7 +28,7 @@ struct Message {
 }
 
 #[tokio::test]
-async fn execute_vec() -> Result<(), PostgrestError> {
+async fn execute_vec() -> postgrest::Result<()> {
     let users: Vec<User> = Postgrest::new(REST_URL)
         .from("users")
         .select("username,status")
@@ -46,7 +46,7 @@ async fn execute_vec() -> Result<(), PostgrestError> {
 }
 
 #[tokio::test]
-async fn execute_single() -> Result<(), PostgrestError> {
+async fn execute_single() -> postgrest::Result<()> {
     let user: User = Postgrest::new(REST_URL)
         .from("users")
         .select("username,status")
@@ -123,7 +123,7 @@ fn user_named(username: &str) -> postgrest::Builder {
 }
 
 #[tokio::test]
-async fn maybe_single_with_one_row_is_some() -> Result<(), PostgrestError> {
+async fn maybe_single_with_one_row_is_some() -> postgrest::Result<()> {
     let user: Option<User> = user_named("kiwicopple").execute().await?;
     assert_eq!(
         user.map(|user| user.username).as_deref(),
@@ -133,7 +133,7 @@ async fn maybe_single_with_one_row_is_some() -> Result<(), PostgrestError> {
 }
 
 #[tokio::test]
-async fn maybe_single_with_no_row_is_none() -> Result<(), PostgrestError> {
+async fn maybe_single_with_no_row_is_none() -> postgrest::Result<()> {
     let user: Option<User> = user_named("no-such-user").execute().await?;
     assert_eq!(user, None);
     Ok(())
@@ -154,7 +154,7 @@ async fn maybe_single_with_many_rows_is_an_error() {
 }
 
 #[tokio::test]
-async fn maybe_single_update_with_no_row_is_none() -> Result<(), PostgrestError> {
+async fn maybe_single_update_with_no_row_is_none() -> postgrest::Result<()> {
     let message: Option<Message> = Postgrest::new(REST_URL)
         .from("messages")
         .eq("id", "-1")
@@ -236,8 +236,8 @@ async fn maybe_single_delete_of_many_rows_rolls_back() -> Result<(), Box<dyn std
 /// `status_list()` returns one `user_status[]`: one row, whose JSON is an
 /// array. The row count comes from `Content-Range`, not from the body.
 #[tokio::test]
-async fn maybe_single_on_a_function_that_returns_one_array_is_that_array()
--> Result<(), PostgrestError> {
+async fn maybe_single_on_a_function_that_returns_one_array_is_that_array() -> postgrest::Result<()>
+{
     let client = Postgrest::new(REST_URL);
     let expected = Some(vec!["ONLINE".to_owned(), "OFFLINE".to_owned()]);
 
@@ -272,13 +272,16 @@ async fn maybe_single_on_a_function_with_many_rows_is_an_error() {
     let error = api_error(result);
     assert_eq!(
         (error.status, error.code.as_deref()),
-        (406, Some("PGRST116"))
+        (
+            postgrest::http::StatusCode::NOT_ACCEPTABLE,
+            Some("PGRST116")
+        )
     );
 }
 
 /// A `HEAD` response has no body: `Content-Range` tells the row count.
 #[tokio::test]
-async fn maybe_single_head_counts_the_rows_from_the_headers() -> Result<(), PostgrestError> {
+async fn maybe_single_head_counts_the_rows_from_the_headers() -> postgrest::Result<()> {
     let one: Option<Value> = user_named("supabot").head().execute().await?;
     assert_eq!(one, None);
 
@@ -292,7 +295,10 @@ async fn maybe_single_head_counts_the_rows_from_the_headers() -> Result<(), Post
     let error = api_error(many);
     assert_eq!(
         (error.status, error.code.as_deref()),
-        (406, Some("PGRST116"))
+        (
+            postgrest::http::StatusCode::NOT_ACCEPTABLE,
+            Some("PGRST116")
+        )
     );
     Ok(())
 }

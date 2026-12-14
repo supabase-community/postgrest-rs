@@ -8,7 +8,7 @@
 mod common;
 
 use common::{REST_URL, api_error};
-use postgrest::{Postgrest, PostgrestError};
+use postgrest::Postgrest;
 use serde_json::Value;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -111,7 +111,7 @@ async fn redirect_loop_within_the_origin_is_an_error() {
         .await;
 
     assert!(
-        matches!(result, Err(PostgrestError::Request(_))),
+        matches!(result, Err(postgrest::Error::Request(_))),
         "{result:?}"
     );
 }

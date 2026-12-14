@@ -11,7 +11,7 @@ use serde::{
 };
 use serde_json::{Map, Value};
 
-use crate::{Decoder, PostgrestError, Response, filter::push_quoted};
+use crate::{Decoder, Error, Response, filter::push_quoted};
 use reqwest::{
     Client, Method, RequestBuilder,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -726,7 +726,7 @@ impl Builder {
     /// `execute_with_count::<()>()`: a `Vec<T>` fails to deserialize, and an
     /// `Option<T>` is always `None`.
     ///
-    /// An error response has no body either, so its [`PostgrestError::Api`]
+    /// An error response has no body either, so its [`Error::Api`]
     /// has the status but no PostgREST code or message.
     ///
     /// # Example
@@ -734,7 +734,7 @@ impl Builder {
     /// ```
     /// use postgrest::Postgrest;
     ///
-    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// # async fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let ((), total) = client
     ///     .from("users")
@@ -855,7 +855,7 @@ impl Builder {
     /// [`Builder::execute`] returns JSON `null` instead of an error. Read it
     /// as an `Option`.
     ///
-    /// More than one row is still [`PostgrestError::Api`] (`406`,
+    /// More than one row is still [`Error::Api`] (`406`,
     /// `PGRST116`).
     ///
     /// A read, and any function call, keeps the usual `Accept`, sends
@@ -883,7 +883,7 @@ impl Builder {
     ///     username: String,
     /// }
     ///
-    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// # async fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let user: Option<User> = client
     ///     .from("users")
@@ -1155,7 +1155,7 @@ impl Builder {
 
     /// Makes an update, delete or `POST` RPC fail, and change nothing, if it would
     /// change more than `count` rows (`Prefer: handling=strict,
-    /// max-affected=count`). The error is [`PostgrestError::Api`] with code
+    /// max-affected=count`). The error is [`Error::Api`] with code
     /// `PGRST124`. Other requests do not send it. PostgREST 13 or later;
     /// earlier versions ignore it.
     ///
@@ -1374,7 +1374,7 @@ impl Builder {
     ///
     /// The params must be a JSON object: executing a `GET` RPC whose params
     /// are not an object returns
-    /// [`PostgrestError::Serialize`](crate::PostgrestError::Serialize).
+    /// [`Error::Serialize`](crate::Error::Serialize).
     ///
     /// # Example
     ///
@@ -1411,14 +1411,14 @@ impl Builder {
     ///
     /// An escape hatch to the underlying `reqwest` request, for example to
     /// set a per-request timeout: see [`postgrest::reqwest`](crate::reqwest). Returns
-    /// [`PostgrestError::Serialize`] if a typed body cannot be serialized.
-    pub fn build(mut self) -> Result<RequestBuilder, PostgrestError> {
+    /// [`Error::Serialize`] if a typed body cannot be serialized.
+    pub fn build(mut self) -> crate::Result<RequestBuilder> {
         let is_read = self.is_read();
         let mut body = self
             .body
             .take()
             .transpose()
-            .map_err(PostgrestError::Serialize)?
+            .map_err(Error::Serialize)?
             .unwrap_or_default();
         if self.rpc && is_read {
             self.queries.extend(params_of(&body)?);
@@ -1481,10 +1481,10 @@ impl Builder {
     ///
     /// A typed body (from [`Builder::insert`], [`Builder::update`],
     /// [`Builder::upsert`] or [`Postgrest::rpc`](crate::Postgrest::rpc)) that
-    /// cannot be serialized is [`PostgrestError::Serialize`], and nothing is
+    /// cannot be serialized is [`Error::Serialize`], and nothing is
     /// sent. A non-success status code (4xx or 5xx) is an error:
-    /// [`PostgrestError::Api`] with PostgREST's `code`, `message`, `details`
-    /// and `hint` (see [`PostgrestError::api`]). For a body that is not JSON,
+    /// [`Error::Api`] with PostgREST's `code`, `message`, `details`
+    /// and `hint` (see [`Error::api`]). For a body that is not JSON,
     /// such as [`Builder::csv`], use [`Builder::execute_raw`].
     ///
     /// # Example
@@ -1498,7 +1498,7 @@ impl Builder {
     ///     username: String,
     /// }
     ///
-    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// # async fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let users: Vec<User> = client
     ///     .from("users")
@@ -1508,7 +1508,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn execute<T>(self) -> Result<T, PostgrestError>
+    pub async fn execute<T>(self) -> crate::Result<T>
     where
         T: DeserializeOwned,
     {
@@ -1527,7 +1527,7 @@ impl Builder {
     /// ```
     /// use postgrest::Postgrest;
     ///
-    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// # async fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let (page, total): (Vec<serde_json::Value>, _) = client
     ///     .from("users")
@@ -1539,7 +1539,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn execute_with_count<T>(self) -> Result<(T, Option<u64>), PostgrestError>
+    pub async fn execute_with_count<T>(self) -> crate::Result<(T, Option<u64>)>
     where
         T: DeserializeOwned,
     {
@@ -1551,7 +1551,7 @@ impl Builder {
     /// that is not JSON or that you want to read yourself.
     ///
     /// Like [`Builder::execute`], a non-success status code is
-    /// [`PostgrestError::Api`]. To get the response whatever its status, use
+    /// [`Error::Api`]. To get the response whatever its status, use
     /// [`Builder::send`].
     ///
     /// # Example
@@ -1572,7 +1572,7 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn execute_raw(self) -> Result<Response, PostgrestError> {
+    pub async fn execute_raw(self) -> crate::Result<Response> {
         let resp = self.send().await?;
         if resp.is_success() {
             return Ok(resp);
@@ -1595,8 +1595,8 @@ impl Builder {
     /// follow a redirect to another origin: it would send the headers, such
     /// as the API key, there.
     ///
-    /// Returns [`PostgrestError::Serialize`] if a typed body cannot be
-    /// serialized, and [`PostgrestError::Request`] for an invalid header or
+    /// Returns [`Error::Serialize`] if a typed body cannot be
+    /// serialized, and [`Error::Request`] for an invalid header or
     /// URL.
     ///
     /// # Example
@@ -1605,7 +1605,7 @@ impl Builder {
     /// use postgrest::{Postgrest, http};
     ///
     /// # fn send(request: http::Request<Vec<u8>>) -> http::Response<Vec<u8>> { unimplemented!() }
-    /// # fn run() -> Result<(), postgrest::PostgrestError> {
+    /// # fn run() -> postgrest::Result<()> {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let (request, decoder) = client
     ///     .from("users")
@@ -1617,10 +1617,10 @@ impl Builder {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn into_http(self) -> Result<(http::Request<Vec<u8>>, Decoder), PostgrestError> {
+    pub fn into_http(self) -> crate::Result<(http::Request<Vec<u8>>, Decoder)> {
         let decoder = self.decoder();
-        let request = self.build()?.build().map_err(PostgrestError::request)?;
-        let request = http::Request::try_from(request).map_err(PostgrestError::request)?;
+        let request = self.build()?.build().map_err(Error::request)?;
+        let request = http::Request::try_from(request).map_err(Error::request)?;
         let request = request.map(|body| body.as_bytes().unwrap_or_default().to_vec());
         Ok((request, decoder))
     }
@@ -1647,21 +1647,21 @@ impl Builder {
     /// Sends the PostgREST request and returns the response as it is: a
     /// non-success status code is not an error. Use [`Builder::execute`]
     /// or [`Builder::execute_raw`] to get PostgREST errors as
-    /// [`PostgrestError::Api`].
-    pub async fn send(self) -> Result<Response, PostgrestError> {
+    /// [`Error::Api`].
+    pub async fn send(self) -> crate::Result<Response> {
         let resp = self.build()?.send().await;
-        resp.map(Response::new).map_err(PostgrestError::request)
+        resp.map(Response::new).map_err(Error::request)
     }
 }
 
 /// The query params of a `GET` RPC: each param of the JSON object `body`
 /// as text. [`params_fit_query`] has kept out the params that cannot travel
 /// this way.
-fn params_of(body: &str) -> Result<Vec<(String, String)>, PostgrestError> {
+fn params_of(body: &str) -> crate::Result<Vec<(String, String)>> {
     if body.is_empty() {
         return Ok(Vec::new());
     }
-    let params = rpc_params(body).map_err(|error| PostgrestError::Serialize(Arc::new(error)))?;
+    let params = rpc_params(body).map_err(|error| Error::Serialize(Arc::new(error)))?;
     Ok(params
         .into_iter()
         .map(|(name, value)| match value {
@@ -2114,7 +2114,7 @@ mod tests {
     fn into_http_keeps_build_errors() {
         let header = table_builder().auth("bad\ntoken").into_http().unwrap_err();
         assert!(
-            matches!(&header, PostgrestError::Request(e) if e.is_builder()),
+            matches!(&header, Error::Request(e) if e.is_builder()),
             "{header:?}"
         );
 
@@ -2123,7 +2123,7 @@ mod tests {
             .get()
             .into_http()
             .unwrap_err();
-        assert!(matches!(body, PostgrestError::Serialize(_)), "{body:?}");
+        assert!(matches!(body, Error::Serialize(_)), "{body:?}");
     }
 
     #[test]
