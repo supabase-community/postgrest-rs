@@ -85,9 +85,8 @@ impl Builder {
             .fold(self, |builder, (column, value)| builder.eq(column, value))
     }
 
-    /// Finds the rows that do not match the filter: sends
-    /// `column=not.operator.value`. The arguments are those of
-    /// [`filter`](Builder::filter), in the same order.
+    /// Negates [`filter(column, operator, value)`](Builder::filter): sends
+    /// `column=not.operator.value`.
     ///
     /// # Example
     ///
