@@ -12,6 +12,7 @@ edition = "2024"
 rust-version = "1.85"
 
 [dependencies]
+http = "1"
 reqwest = { version = "0.13", default-features = false, features = ["query", "rustls"] }
 serde = "1"
 serde_json = "1"
@@ -19,6 +20,8 @@ serde_json = "1"
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
+# Sends `Builder::into_http` requests without Tokio in tests/http.rs.
+ureq = { version = "3", default-features = false }
 wiremock = "0.6"
 
 [package.metadata.docs.rs]

@@ -1,0 +1,250 @@
+//! Reads PostgREST responses, for [`Builder::execute`] and for [`Decoder`].
+//!
+//! [`Builder::execute`]: crate::Builder::execute
+
+use reqwest::{StatusCode, header::HeaderMap};
+use serde::de::DeserializeOwned;
+
+use crate::{ApiError, PostgrestError};
+
+/// Reads the response to a request from
+/// [`Builder::into_http`](crate::Builder::into_http), as
+/// [`Builder::execute`](crate::Builder::execute) reads its own response.
+///
+/// It keeps what the request asked for, such as
+/// [`Builder::maybe_single`](crate::Builder::maybe_single), so use the
+/// decoder that came with the request.
+#[derive(Clone, Copy, Debug)]
+pub struct Decoder {
+    pub(crate) maybe_single: bool,
+    pub(crate) is_read: bool,
+}
+
+impl Decoder {
+    /// Deserializes the JSON body of `response` into `T`, as
+    /// [`Builder::execute`](crate::Builder::execute) does: a non-success
+    /// status code is [`PostgrestError::Api`], and an empty body
+    /// deserializes as JSON `null`.
+    pub fn decode<T, B>(&self, response: &http::Response<B>) -> Result<T, PostgrestError>
+    where
+        T: DeserializeOwned,
+        B: AsRef<[u8]>,
+    {
+        Ok(self.decode_with_count(response)?.0)
+    }
+
+    /// Like [`Decoder::decode`], and also returns the total number of rows,
+    /// as [`Builder::execute_with_count`](crate::Builder::execute_with_count)
+    /// does.
+    pub fn decode_with_count<T, B>(
+        &self,
+        response: &http::Response<B>,
+    ) -> Result<(T, Option<u64>), PostgrestError>
+    where
+        T: DeserializeOwned,
+        B: AsRef<[u8]>,
+    {
+        self.read(
+            response.status(),
+            count(response.headers()),
+            response.body().as_ref(),
+        )
+    }
+
+    pub(crate) fn read<T: DeserializeOwned>(
+        self,
+        status: StatusCode,
+        count: Option<u64>,
+        body: &[u8],
+    ) -> Result<(T, Option<u64>), PostgrestError> {
+        if !status.is_success() {
+            let error = ApiError::new(status.as_u16(), String::from_utf8_lossy(body).into_owned());
+            if self.maybe_single && !self.is_read && is_no_row(&error) {
+                return Ok((null()?, None));
+            }
+            return Err(PostgrestError::Api(Box::new(error)));
+        }
+        let rows = if self.maybe_single && self.is_read {
+            at_most_one(body)?
+        } else {
+            from_json(body)?
+        };
+        Ok((rows, count))
+    }
+}
+
+/// The total number of rows, from the `Content-Range` header (`0-24/3573` or
+/// `*/3573`).
+pub(crate) fn count(headers: &HeaderMap) -> Option<u64> {
+    let range = headers.get("content-range")?.to_str().ok()?;
+    let (_, total) = range.split_once('/')?;
+    total.parse().ok()
+}
+
+/// Deserializes a JSON body. An empty body deserializes as JSON `null`.
+pub(crate) fn from_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, PostgrestError> {
+    let json: &[u8] = if body.is_empty() { b"null" } else { body };
+    serde_json::from_slice(json).map_err(PostgrestError::Deserialize)
+}
+
+/// Whether `error` is PostgREST's answer to a single-object request that
+/// matched no row. Its details read "The result contains 0 rows" (v10:
+/// "Results contain 0 rows, ...").
+fn is_no_row(error: &ApiError) -> bool {
+    error.status == 406
+        && error.code.as_deref() == Some("PGRST116")
+        && error
+            .details
+            .as_deref()
+            .is_some_and(|details| details.contains(" 0 rows"))
+}
+
+/// JSON `null` as `T`.
+fn null<T: DeserializeOwned>() -> Result<T, PostgrestError> {
+    from_json(b"")
+}
+
+/// The one row of a [`Builder::maybe_single`](crate::Builder::maybe_single)
+/// read, or `null` for none. More than one row is the error PostgREST gives
+/// for a single object.
+fn at_most_one<T: DeserializeOwned>(body: &[u8]) -> Result<T, PostgrestError> {
+    if body.is_empty() {
+        return null();
+    }
+    let mut rows: Vec<T> = from_json(body)?;
+    match rows.len() {
+        0 => null(),
+        1 => Ok(rows.remove(0)),
+        _ => {
+            let body = serde_json::json!({
+                "code": "PGRST116",
+                "message": "Cannot coerce the result to a single JSON object",
+                "details": "The result contains more than one row",
+            });
+            Err(PostgrestError::Api(Box::new(ApiError::new(
+                406,
+                body.to_string(),
+            ))))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn response(status: u16, headers: &[(&str, &str)], body: &str) -> http::Response<String> {
+        let mut response = http::Response::builder().status(status);
+        for (name, value) in headers {
+            response = response.header(*name, *value);
+        }
+        response.body(body.to_owned()).unwrap()
+    }
+
+    const TABLE: Decoder = Decoder {
+        maybe_single: false,
+        is_read: true,
+    };
+
+    #[test]
+    fn decodes_json_rows() {
+        let rows: Vec<Value> = TABLE.decode(&response(200, &[], r#"[{"id": 1}]"#)).unwrap();
+        assert_eq!(rows, [json!({"id": 1})]);
+    }
+
+    #[test]
+    fn empty_body_is_null() {
+        let rows: Option<Vec<Value>> = TABLE.decode(&response(204, &[], "")).unwrap();
+        assert_eq!(rows, None);
+    }
+
+    #[test]
+    fn decodes_the_count() {
+        let decode = |range| {
+            let response = response(206, &[("content-range", range)], "[]");
+            TABLE
+                .decode_with_count::<Vec<Value>, _>(&response)
+                .unwrap()
+                .1
+        };
+        assert_eq!(decode("0-24/3573"), Some(3573));
+        assert_eq!(decode("*/0"), Some(0));
+        assert_eq!(decode("0-24/*"), None);
+        let no_header = TABLE.decode_with_count::<Vec<Value>, _>(&response(200, &[], "[]"));
+        assert_eq!(no_header.unwrap().1, None);
+    }
+
+    #[test]
+    fn error_status_is_an_api_error() {
+        let body = r#"{"code": "42P01", "message": "relation does not exist"}"#;
+        let error = TABLE
+            .decode::<Value, _>(&response(404, &[], body))
+            .unwrap_err();
+        let error = error.api().unwrap();
+        assert_eq!(error.status, 404);
+        assert_eq!(error.code.as_deref(), Some("42P01"));
+        assert_eq!(error.body, body);
+    }
+
+    #[test]
+    fn body_that_is_not_json_is_a_deserialize_error() {
+        let error = TABLE
+            .decode::<Value, _>(&response(200, &[], "id\n1"))
+            .unwrap_err();
+        assert!(matches!(error, PostgrestError::Deserialize(_)), "{error:?}");
+    }
+
+    #[test]
+    fn maybe_single_read_takes_at_most_one_row() {
+        let decoder = Decoder {
+            maybe_single: true,
+            is_read: true,
+        };
+        let decode = |body| decoder.decode::<Option<Value>, _>(&response(200, &[], body));
+        assert_eq!(decode("").unwrap(), None);
+        assert_eq!(decode("[]").unwrap(), None);
+        assert_eq!(decode(r#"[{"id": 1}]"#).unwrap(), Some(json!({"id": 1})));
+        let error = decode(r#"[{"id": 1}, {"id": 2}]"#).unwrap_err();
+        let error = error.api().unwrap();
+        assert_eq!(error.status, 406);
+        assert_eq!(error.code.as_deref(), Some("PGRST116"));
+    }
+
+    #[test]
+    fn maybe_single_write_reads_no_row_as_null() {
+        let decoder = Decoder {
+            maybe_single: true,
+            is_read: false,
+        };
+        let no_row = json!({"code": "PGRST116", "details": "The result contains 0 rows"});
+        let (row, count) = decoder
+            .decode_with_count::<Option<Value>, _>(&response(406, &[], &no_row.to_string()))
+            .unwrap();
+        assert_eq!((row, count), (None, None));
+
+        let two_rows = json!({"code": "PGRST116", "details": "The result contains 2 rows"});
+        let error = decoder
+            .decode::<Option<Value>, _>(&response(406, &[], &two_rows.to_string()))
+            .unwrap_err();
+        assert_eq!(error.api().unwrap().status, 406);
+    }
+
+    #[test]
+    fn is_no_row_reads_the_row_count_in_details() {
+        let error = |status, details: &str| {
+            ApiError::new(
+                status,
+                json!({"code": "PGRST116", "details": details}).to_string(),
+            )
+        };
+        assert!(is_no_row(&error(406, "The result contains 0 rows")));
+        assert!(is_no_row(&error(
+            406,
+            "Results contain 0 rows, application/vnd.pgrst.object+json requires 1 row"
+        )));
+        assert!(!is_no_row(&error(406, "The result contains 10 rows")));
+        assert!(!is_no_row(&error(406, "The result contains 2 rows")));
+        assert!(!is_no_row(&error(500, "The result contains 0 rows")));
+    }
+}

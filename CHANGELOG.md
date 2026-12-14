@@ -122,6 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#97](https://github.com/supabase-community/postgrest-rs/issues/97)).
 - `referenced_range(table, low, high)` pages the rows of an embedded table
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)).
+- `into_http()` builds the request as a plain `http::Request`, to send with
+  another HTTP client or without a Tokio runtime. Its `Decoder` reads the
+  response with the same results and errors as `execute()`
+  ([#58](https://github.com/supabase-community/postgrest-rs/issues/58)).
+  `postgrest::http` re-exports the `http` version the crate uses.
 
 ### Fixed
 
