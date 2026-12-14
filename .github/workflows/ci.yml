@@ -35,6 +35,19 @@ jobs:
       - name: Check with no default features
         run: cargo check --all-targets --no-default-features
 
+      # The package holds what `include` in Cargo.toml lists; cargo adds
+      # Cargo.toml, Cargo.lock and .cargo_vcs_info.json.
+      - name: Check the package contents
+        run: |
+          cargo package --list --locked > "$RUNNER_TEMP/package.txt"
+          if grep -vE '^(src/.+|examples/.+|README\.md|CHANGELOG\.md|LICENSE-(APACHE|MIT)|Cargo\.(toml|toml\.orig|lock)|\.cargo_vcs_info\.json)$' "$RUNNER_TEMP/package.txt"; then
+            echo "::error::The package must not ship the files above."
+            exit 1
+          fi
+
+      - name: Package dry run
+        run: cargo publish --dry-run --locked
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest

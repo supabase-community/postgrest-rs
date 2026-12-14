@@ -244,6 +244,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default branch moved from `master` to `main`; `master` stays as a
   read-only mirror for a while ([#79](https://github.com/supabase-community/postgrest-rs/issues/79)).
 - CI tests against PostgREST v10.1.2, v14.18 and v16.8.
+- The published package holds only the library, the example, the README,
+  the CHANGELOG and the licenses. The crates.io categories are `database`,
+  `api-bindings` and `web-programming::http-client`
+  ([#150](https://github.com/supabase-community/postgrest-rs/issues/150)).
 - Releases are made with release-plz, and this changelog is kept from now on.
 
 ## 1.6.0 and earlier
