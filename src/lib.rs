@@ -214,9 +214,9 @@ impl Postgrest {
         }
     }
 
-    /// Returns a client for the schema `schema`: the requests it builds read
-    /// and write that schema. It changes the clients made from it, not the
-    /// builders that already exist.
+    /// Returns this client set to the schema `schema`: the requests it builds
+    /// read and write that schema. A clone made before, and the builders that
+    /// already exist, keep their schema.
     ///
     /// # Example
     ///
@@ -224,7 +224,7 @@ impl Postgrest {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("http://your.postgrest.endpoint");
-    /// let private = client.clone().schema("private");
+    /// let private = client.schema("private");
     /// let query = private.from("secrets");
     /// ```
     pub fn schema<T>(mut self, schema: T) -> Self
@@ -527,6 +527,16 @@ mod tests {
 /// postgrest::OrderOptions::default().descending();
 /// ```
 ///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// postgrest::ExplainOptions::default().analyze(true);
+/// ```
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// postgrest::TextSearchOptions::default().websearch();
+/// ```
+///
 /// The same calls compile when their results are kept, so the failures above
 /// come from `#[must_use]`, not from a mistake in the examples:
 ///
@@ -536,6 +546,8 @@ mod tests {
 /// let _query = client.from("users").select("*");
 /// let _client = client.schema("private");
 /// let _order = postgrest::OrderOptions::default().descending();
+/// let _explain = postgrest::ExplainOptions::default().analyze(true);
+/// let _search = postgrest::TextSearchOptions::default().websearch();
 /// ```
 #[cfg(doctest)]
 pub struct MustUse;

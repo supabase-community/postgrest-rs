@@ -78,7 +78,7 @@ impl Headers {
 /// or [`Builder::send`] to get the response, or get the `reqwest` request with
 /// [`Builder::build`].
 #[derive(Clone, Debug)]
-#[must_use = "a Builder sends nothing until you call `execute`, `execute_raw` or `send`"]
+#[must_use = "a Builder sends nothing until you call `execute`, `execute_with_count`, `execute_raw` or `send`, or turn it into a request with `build` or `into_http`"]
 pub struct Builder {
     method: Method,
     url: String,
