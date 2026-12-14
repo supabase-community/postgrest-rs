@@ -673,21 +673,3 @@ async fn limit_and_range_take_u64() -> Result<(), Box<dyn Error>> {
     assert_eq!(one.len(), 1);
     Ok(())
 }
-
-/// `like` reads its pattern: a `&String` works as well as a `&str`.
-#[tokio::test]
-async fn like_takes_any_str() -> Result<(), Box<dyn Error>> {
-    let pattern = String::from("%bot");
-    let rows: Vec<Value> = Postgrest::new(REST_URL)
-        .from("users")
-        .select("username")
-        .like("username", &pattern)
-        .ilike("username", &pattern)
-        .execute()
-        .await?;
-    assert!(
-        rows.iter()
-            .all(|row| row["username"].as_str().unwrap().ends_with("bot"))
-    );
-    Ok(())
-}

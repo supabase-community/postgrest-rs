@@ -174,6 +174,22 @@ async fn limit_sets_the_limit() {
     assert_query(&request, &[("limit", "3")]);
 }
 
+/// `like` and `ilike` only read their pattern, so a shared `Arc<str>`
+/// works; it has no `Into<String>`.
+#[tokio::test]
+async fn like_takes_any_str_pattern() {
+    let pattern: std::sync::Arc<str> = "%son".into();
+    let request = sent(|client| {
+        client
+            .from("users")
+            .like("name", &pattern)
+            .ilike("name", pattern)
+    })
+    .await;
+
+    assert_query(&request, &[("name", "like.*son"), ("name", "ilike.*son")]);
+}
+
 #[tokio::test]
 async fn filters_build_the_query() {
     let request = sent(|client| {
