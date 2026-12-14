@@ -135,3 +135,19 @@ async fn the_access_token_callback_sets_the_role() {
     );
     assert_eq!(users.code.as_deref(), Some("42501"), "{users:?}");
 }
+
+/// `fetch` takes a timeout in `i32` milliseconds: a longer one is clamped,
+/// not a panic.
+#[wasm_bindgen_test]
+async fn a_very_long_timeout_works() {
+    let users: Vec<User> = Postgrest::new(REST_URL)
+        .timeout(std::time::Duration::MAX)
+        .from("users")
+        .select("username")
+        .eq("username", "supabot")
+        .execute()
+        .await
+        .unwrap();
+
+    assert_eq!(users.len(), 1);
+}

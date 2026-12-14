@@ -37,6 +37,18 @@ async fn server_answering(status: u16) -> MockServer {
     server_responding(ResponseTemplate::new(status).set_body_string("[]")).await
 }
 
+/// PostgREST's `401` for a token it rejects (RFC 6750, section 3.1).
+fn invalid_token() -> ResponseTemplate {
+    ResponseTemplate::new(401).insert_header(
+        "www-authenticate",
+        r#"Bearer error="invalid_token", error_description="JWT expired""#,
+    )
+}
+
+async fn server_rejecting_tokens() -> MockServer {
+    server_responding(invalid_token()).await
+}
+
 async fn received(server: &MockServer) -> Vec<Request> {
     server.received_requests().await.expect("recording is on")
 }
@@ -122,7 +134,7 @@ async fn a_failing_callback_fails_the_request() {
 async fn a_401_renews_the_token_once() {
     let server = MockServer::start().await;
     Mock::given(matchers::header("authorization", "Bearer t1"))
-        .respond_with(ResponseTemplate::new(401))
+        .respond_with(invalid_token())
         .mount(&server)
         .await;
     Mock::given(matchers::header("authorization", "Bearer t2"))
@@ -149,7 +161,7 @@ async fn a_401_renews_the_token_once() {
 /// A second `401` is the result: the renewal does not loop.
 #[tokio::test]
 async fn a_second_401_is_the_result() {
-    let server = server_answering(401).await;
+    let server = server_rejecting_tokens().await;
     let (client, calls) = counting_client(&server.uri());
 
     let error = api_error(client.from("users").execute::<Value>().await);
@@ -159,10 +171,26 @@ async fn a_second_401_is_the_result() {
     assert_eq!(received(&server).await.len(), 2);
 }
 
+/// A `401` that does not reject the token, such as one a function raises
+/// with `PT401`, is the result: the request is not sent again.
+#[tokio::test]
+async fn a_401_for_another_reason_is_not_renewed() {
+    let server =
+        server_responding(ResponseTemplate::new(401).insert_header("www-authenticate", "Bearer"))
+            .await;
+    let (client, calls) = counting_client(&server.uri());
+
+    let error = api_error(client.rpc("notify", &json!({})).execute::<Value>().await);
+
+    assert_eq!(error.status, 401);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(received(&server).await.len(), 1);
+}
+
 /// `send` returns the response as it is, after the renewal too.
 #[tokio::test]
 async fn send_renews_the_token_too() {
-    let server = server_answering(401).await;
+    let server = server_rejecting_tokens().await;
     let (client, calls) = counting_client(&server.uri());
 
     let resp = client.from("users").send().await.unwrap();

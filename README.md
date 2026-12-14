@@ -56,13 +56,17 @@ let countries: Vec<Country> = client
 ```
 
 To get the user's JWT for each request, for example from a session that
-renews it, pass an async callback. After a `401`, the callback is asked once
-more for a new token:
+renews it, pass an async callback. When PostgREST rejects the token as
+invalid or expired, the callback is asked once more for a new token:
 
 ```rust
+let session = Arc::new(session);
 let client = Postgrest::new("https://your.supabase.endpoint/rest/v1")
     .insert_header("apikey", std::env::var("SUPABASE_ANON_KEY")?)
-    .access_token(|| async { session.access_token().await });
+    .access_token(move || {
+        let session = Arc::clone(&session);
+        async move { session.access_token().await }
+    });
 ```
 
 `.timeout(Duration::from_secs(10))` sets a timeout for every request, also on

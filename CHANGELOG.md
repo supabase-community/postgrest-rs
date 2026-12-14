@@ -156,8 +156,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#146](https://github.com/supabase-community/postgrest-rs/issues/146)).
 - `Postgrest::access_token(callback)`: an async callback that gives the
   access token of each request. A failure of the callback fails the request
-  with the new `Error::AccessToken`. After a `401`, the callback is called
-  once more and the request is sent once more. `Builder::auth` on one
+  with the new `Error::AccessToken`. When PostgREST rejects the token
+  (`401` with `error="invalid_token"`), the callback is called once more and
+  the request is sent once more. `Builder::auth` on one
   request takes precedence
   ([#154](https://github.com/supabase-community/postgrest-rs/issues/154)).
 - `Postgrest::timeout(duration)`: a timeout for every request, also on

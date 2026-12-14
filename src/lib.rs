@@ -291,9 +291,12 @@ impl Postgrest {
     ///   Other headers, such as `apikey`, stay.
     /// - An error of the callback fails the request with
     ///   [`Error::AccessToken`], and the request is not sent.
-    /// - When PostgREST rejects the token with `401 Unauthorized`, the
-    ///   callback is called once more, and the request is sent once more
-    ///   with the new token. The second response is the result.
+    /// - When PostgREST rejects the token, with `401 Unauthorized` and
+    ///   `WWW-Authenticate: Bearer error="invalid_token"` (an invalid or
+    ///   expired JWT), the callback is called once more, and the request is
+    ///   sent once more with the new token. The second response is the
+    ///   result. Another `401`, such as one a function raises, is the
+    ///   result at once.
     /// - [`Builder::auth`] sets the token of one request: the callback is
     ///   not called for it.
     /// - [`Builder::build`] and [`Builder::into_http`] cannot call an async
@@ -351,16 +354,23 @@ impl Postgrest {
         self
     }
 
-    /// Returns this client set to fail a request that takes longer than
-    /// `timeout`, from the start of the request to the end of the response
-    /// body, with an [`Error::Request`] that
+    /// Returns this client set to fail an HTTP request that takes longer
+    /// than `timeout`, from the start of the request to the end of the
+    /// response body, with an [`Error::Request`] that
     /// [`RequestError::is_timeout`] tells apart.
     ///
     /// It works on every target, also on wasm32, where reqwest's client has
-    /// no timeout. With [`Postgrest::with_client`], a timeout of that client
-    /// applies too: the shorter one ends the request. The request of
-    /// [`Builder::into_http`] has no timeout: set it on the client that
-    /// sends it.
+    /// no timeout. It replaces the timeout of a client passed to
+    /// [`Postgrest::with_client`]. It applies to each HTTP request: the
+    /// callback of [`Postgrest::access_token`] is not part of it, and the
+    /// second request of a token renewal gets a timeout of its own. The
+    /// request of [`Builder::into_http`] has no timeout: set it on the
+    /// client that sends it.
+    ///
+    /// On wasm32, `fetch` waits at most about 24.8 days (`i32::MAX`
+    /// milliseconds), and a timeout while the response body is read is an
+    /// [`Error::Request`] that [`RequestError::is_timeout`] does not tell
+    /// apart.
     ///
     /// # Example
     ///

@@ -1511,6 +1511,10 @@ impl Builder {
             .query(&self.queries)
             .body(body);
         if let Some(timeout) = self.timeout {
+            // `fetch` takes the timeout in `i32` milliseconds, and reqwest
+            // panics on a longer one: about 24.8 days is as long as it waits.
+            #[cfg(target_arch = "wasm32")]
+            let timeout = timeout.min(Duration::from_millis(i32::MAX as u64));
             request = request.timeout(timeout);
         }
         Ok(self.headers.apply(request))
@@ -1700,9 +1704,11 @@ impl Builder {
         let renewal = self.clone();
         let token = access_token.get().await?;
         let resp = self.with_token(&token).send_once().await?;
-        if resp.status() != http::StatusCode::UNAUTHORIZED {
+        if !rejects_the_token(&resp) {
             return Ok(resp);
         }
+        // Reads the body, so the connection can serve the next request.
+        let _ = resp.bytes().await;
         // The server rejected the token: ask for a new one and send the
         // request once more. The second answer is the result, whatever it
         // is, so the renewal cannot loop.
@@ -1714,6 +1720,18 @@ impl Builder {
         let resp = self.build_request()?.send().await;
         resp.map(Response::new).map_err(Error::request)
     }
+}
+
+/// Whether `resp` rejects the access token: a `401` whose `WWW-Authenticate`
+/// has `error="invalid_token"` (RFC 6750, section 3.1), which PostgREST
+/// sends for an invalid or expired JWT. Another `401`, such as one a function
+/// raises with `PT401`, does not ask for a new token: sending the request
+/// again would run the function again.
+fn rejects_the_token(resp: &Response) -> bool {
+    resp.status() == http::StatusCode::UNAUTHORIZED
+        && resp
+            .header(http::header::WWW_AUTHENTICATE.as_str())
+            .is_some_and(|value| value.contains(r#"error="invalid_token""#))
 }
 
 /// The query params of a `GET` RPC: each param of the JSON object `body`
