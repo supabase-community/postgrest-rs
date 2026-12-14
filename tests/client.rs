@@ -706,3 +706,34 @@ async fn limit_and_range_take_u64() -> Result<(), Box<dyn Error>> {
     assert_eq!(one.len(), 1);
     Ok(())
 }
+
+/// A 1.x call that passes a JSON text to `insert` is an error, and sends
+/// nothing.
+#[tokio::test]
+async fn insert_of_a_json_text_is_an_error() {
+    let result = Postgrest::new(REST_URL)
+        .from("users")
+        .insert(r#"[{"username": "json-text"}]"#)
+        .execute::<()>()
+        .await;
+
+    assert!(
+        matches!(result, Err(postgrest::Error::Serialize(_))),
+        "{result:?}"
+    );
+}
+
+/// Why the client checks the body: PostgREST takes a JSON string body as no
+/// rows, and answers with a success.
+#[tokio::test]
+async fn postgrest_writes_no_rows_for_a_json_string_body() -> Result<(), Box<dyn Error>> {
+    let rows: Vec<Value> = Postgrest::new(REST_URL)
+        .from("users")
+        .insert_raw(r#""[{\"username\": \"json-text\"}]""#)
+        .select("username")
+        .execute()
+        .await?;
+
+    assert_eq!(rows, Vec::<Value>::new());
+    Ok(())
+}

@@ -1337,7 +1337,10 @@ impl Builder {
         let body = serde_json::to_string(body).and_then(|json| {
             // A `&str` body is serialized as a JSON string, which is not a row
             // or a set of parameters. It is almost always a JSON text that was
-            // meant for a `_raw` method, as in 1.x.
+            // meant for a `_raw` method, as in 1.x. PostgREST (v10 to v16)
+            // takes it as no rows and answers with a success, so without this
+            // check such an insert would write nothing and report no error
+            // (#148).
             if json.starts_with('"') {
                 Err(serde::ser::Error::custom(
                     "the body is a string, not rows or parameters; \
