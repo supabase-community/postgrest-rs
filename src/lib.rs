@@ -134,12 +134,15 @@ impl Postgrest {
     /// configure the HTTP client, use [`Postgrest::with_client`].
     ///
     /// The default client follows a redirect only within the origin (scheme,
-    /// host and port) of the request. A redirect to another origin is
-    /// returned as the response, so [`Builder::execute`] returns it as
-    /// [`PostgrestError::Api`]: the headers, such as the API key, and the
-    /// body never reach the other origin. On `wasm32-unknown-unknown`,
-    /// `fetch` follows redirects before reqwest sees them, so this does not
-    /// apply there: see the README.
+    /// host and port) of the request. A redirect to another origin, also
+    /// from `http` to `https` on the same host, is returned as the response,
+    /// so [`Builder::execute`] returns it as [`PostgrestError::Api`]: the
+    /// headers, such as the API key, and the body never reach the other
+    /// origin. To read its `Location`, use [`Builder::send`].
+    ///
+    /// Where reqwest uses `fetch` (`wasm32-unknown-unknown` and
+    /// `wasm32v1-none`), `fetch` follows redirects before reqwest sees them,
+    /// so this does not apply there: see the README.
     ///
     /// # Example
     ///

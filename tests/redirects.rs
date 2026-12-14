@@ -25,8 +25,8 @@ async fn redirecting_to(location: &str) -> MockServer {
     server
 }
 
-/// The PostgREST of `tests/db` (`localhost`) is another origin than the
-/// mock server (`127.0.0.1`).
+/// The PostgREST of `tests/db` (`localhost:3000`) is another host and port
+/// than the mock server.
 #[tokio::test]
 async fn redirect_to_another_origin_is_returned_as_an_error() {
     let server = redirecting_to(&format!("{REST_URL}/users")).await;
@@ -41,10 +41,11 @@ async fn redirect_to_another_origin_is_returned_as_an_error() {
     assert_eq!(api_error(result).status, 307);
 }
 
+/// The two mock servers differ only by port.
 #[tokio::test]
 async fn another_origin_receives_nothing() {
     let other = MockServer::start().await;
-    let target = format!("{}/users", other.uri().replace("127.0.0.1", "localhost"));
+    let target = format!("{}/users", other.uri());
     let server = redirecting_to(&target).await;
 
     let resp = Postgrest::new(server.uri())
@@ -59,6 +60,24 @@ async fn another_origin_receives_nothing() {
     assert_eq!(resp.header("location"), Some(target.as_str()));
     let received = other.received_requests().await.expect("recording is on");
     assert!(received.is_empty(), "the other origin got {received:?}");
+}
+
+/// The same host and port with `https` is another origin.
+#[tokio::test]
+async fn redirect_to_https_is_returned_as_an_error() {
+    let server = MockServer::start().await;
+    let target = server.uri().replace("http://", "https://") + "/users";
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(301).insert_header("location", target.as_str()))
+        .mount(&server)
+        .await;
+
+    let result = Postgrest::new(server.uri())
+        .from("users")
+        .execute::<Vec<Value>>()
+        .await;
+
+    assert_eq!(api_error(result).status, 301);
 }
 
 #[tokio::test]

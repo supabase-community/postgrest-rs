@@ -163,8 +163,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#78](https://github.com/supabase-community/postgrest-rs/issues/78)).
 - The client of `Postgrest::new` no longer follows a redirect to another
   origin, which received the API key and the request body. It returns the
-  redirect as `PostgrestError::Api`. A redirect within the origin is still
-  followed. A client from `with_client` keeps its own redirect policy, so set
+  redirect as `PostgrestError::Api`, also for a redirect from `http` to
+  `https` on the same host: use the final URL. A redirect within the origin
+  is still followed. A client from `with_client` keeps its own redirect policy, so set
   one that does not leave the origin, such as `Policy::none()`
   ([#134](https://github.com/supabase-community/postgrest-rs/issues/134)).
 

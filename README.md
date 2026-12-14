@@ -183,10 +183,10 @@ reqwest's own client has fewer options there: no timeout, proxy or TLS
 settings on its `ClientBuilder`. In a browser, the server's CORS rules apply.
 
 `fetch` follows redirects itself, also to another origin, before reqwest sees
-them. On native targets, the client of `Postgrest::new` follows a redirect
-only within the origin of the request, and returns a redirect to another
-origin as an error. On wasm32 it cannot, so point the client at the final URL
-of your PostgREST.
+them. Elsewhere, the client of `Postgrest::new` follows a redirect only within
+the origin (scheme, host and port) of the request, and returns a redirect to
+another origin as an error. With `fetch` it cannot, so point the client at the
+final URL of your PostgREST.
 
 ## Minimum supported Rust version
 
