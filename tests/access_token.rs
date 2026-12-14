@@ -146,26 +146,58 @@ async fn the_later_client_token_wins() {
         .execute::<Value>()
         .await
         .unwrap();
-    Postgrest::new(server.uri())
+    let later_callback = Postgrest::new(server.uri())
         .auth("value-token")
-        .access_token(|| async { Ok::<_, Infallible>("callback-token") })
+        .access_token(|| async { Ok::<_, Infallible>("callback-token") });
+    later_callback
         .from("users")
         .execute::<Value>()
         .await
         .unwrap();
-    Postgrest::new(server.uri())
-        .auth("value-token")
-        .from("users")
-        .auth("request-token")
-        .execute::<Value>()
-        .await
-        .unwrap();
+    for client in [
+        later_callback,
+        Postgrest::new(server.uri()).auth("value-token"),
+    ] {
+        client
+            .from("users")
+            .auth("request-token")
+            .execute::<Value>()
+            .await
+            .unwrap();
+    }
 
     let requests = received(&server).await;
     assert_eq!(authorization(&requests[0]), Some("Bearer value-token"));
     assert_eq!(authorization(&requests[1]), Some("Bearer callback-token"));
     assert_eq!(authorization(&requests[2]), Some("Bearer request-token"));
+    assert_eq!(authorization(&requests[3]), Some("Bearer request-token"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+/// An invalid client token fails each request, which is not sent, and
+/// `Builder::auth` with a valid token replaces it.
+#[tokio::test]
+async fn an_invalid_client_token_fails_the_request() {
+    let server = server_answering(200).await;
+    let client = Postgrest::new(server.uri()).auth("bad\ntoken");
+
+    let result = client.from("users").execute::<Value>().await;
+    assert!(
+        matches!(&result, Err(Error::Request(e)) if e.is_builder()),
+        "{result:?}"
+    );
+    assert!(received(&server).await.is_empty());
+
+    client
+        .from("users")
+        .auth("good-token")
+        .execute::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        authorization(&received(&server).await[0]),
+        Some("Bearer good-token")
+    );
 }
 
 /// A failure of the callback fails the request, which is not sent.
