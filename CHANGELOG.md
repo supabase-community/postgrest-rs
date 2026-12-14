@@ -92,6 +92,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#138](https://github.com/supabase-community/postgrest-rs/issues/138)).
   All three are strings, so a 1.x call still compiles: swap the first two
   arguments.
+
+  | 1.x | 2.0 |
+  | --- | --- |
+  | `not("eq", "name", "x")` | `not("name", "eq", "x")` |
 - Ordering takes `OrderOptions`
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)):
   `order("name", OrderOptions::default().descending().nulls_last())`
