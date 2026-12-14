@@ -438,7 +438,8 @@ impl Postgrest {
     /// of a client passed to [`Postgrest::with_client`]) or a `503` or
     /// `520` response, at most 4 attempts in all. Reaching the
     /// [`timeout`](Postgrest::timeout) of this client is not retried. The last attempt's response or
-    /// error is the result. Before the n-th retry, the client waits the
+    /// error is the result; after retries, the error message ends with the
+    /// count, as in `(after 4 attempts)`. Before the n-th retry, the client waits the
     /// response's `Retry-After`, or a random time up to 1, 2 and then 4
     /// seconds, and it sends `X-Retry-Count: n`. A `Retry-After` over 30
     /// seconds ends the retries. Other methods are never sent again, because

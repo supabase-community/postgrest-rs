@@ -91,6 +91,39 @@ async fn the_fourth_attempt_is_the_last() {
         retry_counts(&received(&server).await),
         [None, Some("1"), Some("2"), Some("3")]
     );
+    assert!(error.to_string().ends_with("(after 4 attempts)"), "{error}");
+}
+
+/// The error says how many attempts ran: here a `503`, then the `500` that
+/// ends the retries.
+#[tokio::test]
+async fn the_error_counts_the_attempts() {
+    let server = server_failing(1, unavailable()).await;
+    // The retry, which has `X-Retry-Count`, gets the 500.
+    Mock::given(matchers::header_exists("x-retry-count"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let error = Postgrest::new(server.uri())
+        .from("users")
+        .execute::<Value>()
+        .await
+        .unwrap_err();
+    assert!(error.to_string().ends_with("(after 2 attempts)"), "{error}");
+}
+
+/// One attempt: the error says nothing about attempts.
+#[tokio::test]
+async fn an_error_without_retries_has_no_count() {
+    let server = server_failing(10, unavailable()).await;
+    let error = Postgrest::new(server.uri())
+        .from("users")
+        .retry(false)
+        .execute::<Value>()
+        .await
+        .unwrap_err();
+    assert!(!error.to_string().contains("attempt"), "{error}");
 }
 
 /// A write could take effect twice, so it is never sent again; neither is a
@@ -194,6 +227,8 @@ async fn a_dropped_connection_is_retried() {
 
     assert!(matches!(result, Err(Error::Request(_))), "{result:?}");
     assert_eq!(accepted.join().unwrap(), 4);
+    let error = result.unwrap_err();
+    assert!(error.to_string().ends_with("(after 4 attempts)"), "{error}");
 }
 
 /// `retry(false)` on the client turns retries off, and `retry` on a request

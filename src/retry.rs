@@ -67,7 +67,10 @@ pub(crate) async fn send(
             .flatten()
             .filter(|wait| deadline.is_none_or(|deadline| *wait < deadline.remaining()));
         let Some(wait) = wait else {
-            return outcome.map(Response::new).map_err(Error::request);
+            let attempts = retries + 1;
+            return outcome
+                .map(|resp| Response::new(resp).after_attempts(attempts))
+                .map_err(|error| Error::request(error).after_attempts(attempts));
         };
         // Drop a retried response unread: its body may never end.
         drop(outcome);

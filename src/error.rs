@@ -64,6 +64,8 @@ pub struct ApiError {
     pub hint: Option<String>,
     /// The raw response body.
     pub body: String,
+    /// How many times the request was sent; more than 1 after retries.
+    pub(crate) attempts: u32,
 }
 
 impl ApiError {
@@ -83,6 +85,7 @@ impl ApiError {
             details: field("details"),
             hint: field("hint"),
             body,
+            attempts: 1,
         }
     }
 }
@@ -122,11 +125,20 @@ impl fmt::Display for ApiError {
             write!(f, " ({})", code)?;
         }
         match &self.message {
-            Some(message) => write!(f, ": {}", message),
-            None if !self.body.is_empty() => write!(f, ": {}", self.body),
-            None => Ok(()),
+            Some(message) => write!(f, ": {}", message)?,
+            None if !self.body.is_empty() => write!(f, ": {}", self.body)?,
+            None => {}
         }
+        write_attempts(f, self.attempts)
     }
+}
+
+/// ` (after 4 attempts)`, when the request was sent more than once.
+fn write_attempts(f: &mut fmt::Formatter<'_>, attempts: u32) -> fmt::Result {
+    if attempts > 1 {
+        write!(f, " (after {attempts} attempts)")?;
+    }
+    Ok(())
 }
 
 impl std::error::Error for ApiError {}
@@ -164,12 +176,16 @@ impl std::error::Error for Error {
 /// A request that could not be built or sent, or a response body that could
 /// not be read: an invalid header, a connection error or a timeout.
 #[derive(Debug)]
-pub struct RequestError(reqwest::Error);
+pub struct RequestError {
+    error: reqwest::Error,
+    /// How many times the request was sent; more than 1 after retries.
+    attempts: u32,
+}
 
 impl RequestError {
     /// Whether the request timed out.
     pub fn is_timeout(&self) -> bool {
-        self.0.is_timeout()
+        self.error.is_timeout()
     }
 
     /// Whether the connection to the server failed. Always `false` on
@@ -179,7 +195,7 @@ impl RequestError {
         // The targets where reqwest uses `fetch` and has no `is_connect`.
         #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
         {
-            self.0.is_connect()
+            self.error.is_connect()
         }
         #[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
         {
@@ -190,31 +206,32 @@ impl RequestError {
     /// Whether the request could not be built, for example because of an
     /// invalid header.
     pub fn is_builder(&self) -> bool {
-        self.0.is_builder()
+        self.error.is_builder()
     }
 
     /// Whether the response body could not be read, for example because the
     /// connection closed.
     pub fn is_body(&self) -> bool {
-        self.0.is_body() || self.0.is_decode()
+        self.error.is_body() || self.error.is_decode()
     }
 
     /// The underlying `reqwest` error. An escape hatch: see
     /// [`postgrest::reqwest`](crate::reqwest).
     pub fn as_reqwest(&self) -> &reqwest::Error {
-        &self.0
+        &self.error
     }
 }
 
 impl fmt::Display for RequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        self.error.fmt(f)?;
+        write_attempts(f, self.attempts)
     }
 }
 
 impl std::error::Error for RequestError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.source()
+        self.error.source()
     }
 }
 
@@ -222,7 +239,18 @@ impl Error {
     /// Wraps a reqwest error. A function instead of a `From` impl, which
     /// would be public and put the reqwest type in the API.
     pub(crate) fn request(error: reqwest::Error) -> Self {
-        Error::Request(RequestError(error))
+        Error::Request(RequestError { error, attempts: 1 })
+    }
+
+    /// Records that the request was sent `attempts` times, for the message
+    /// of a network failure or an error response.
+    pub(crate) fn after_attempts(mut self, attempts: u32) -> Self {
+        match &mut self {
+            Error::Request(error) => error.attempts = attempts,
+            Error::Api(error) => error.attempts = attempts,
+            _ => {}
+        }
+        self
     }
 }
 

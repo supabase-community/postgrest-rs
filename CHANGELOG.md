@@ -142,6 +142,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- After automatic retries, the error message says how many attempts ran,
+  as in `request error: ... (after 4 attempts)` or `PostgREST returned 503
+  Service Unavailable (after 4 attempts)`
+  ([#189](https://github.com/supabase-community/postgrest-rs/issues/189)).
 - Typed requests and responses with serde: `insert`, `upsert`, `update` and
   `rpc` take any `Serialize` body, and `execute::<T>()` deserializes the
   result ([#35](https://github.com/supabase-community/postgrest-rs/issues/35),

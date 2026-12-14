@@ -14,11 +14,19 @@ use crate::{
 #[derive(Debug)]
 pub struct Response {
     inner: reqwest::Response,
+    /// How many times the request was sent, for the error it may become.
+    attempts: u32,
 }
 
 impl Response {
     pub(crate) fn new(inner: reqwest::Response) -> Self {
-        Response { inner }
+        Response { inner, attempts: 1 }
+    }
+
+    /// The response to the last of `attempts` sends.
+    pub(crate) fn after_attempts(mut self, attempts: u32) -> Self {
+        self.attempts = attempts;
+        self
     }
 
     /// The HTTP status code, for example [`StatusCode::OK`].
@@ -89,8 +97,11 @@ impl Response {
     {
         let status = self.inner.status();
         let headers = std::mem::take(self.inner.headers_mut());
+        let attempts = self.attempts;
         let body = self.body().await?;
-        decoder.read(status, &headers, body.as_ref())
+        decoder
+            .read(status, &headers, body.as_ref())
+            .map_err(|error| error.after_attempts(attempts))
     }
 
     /// The PostgREST error of a non-success response, for
@@ -99,8 +110,10 @@ impl Response {
     /// [`Builder::execute_raw`]: crate::Builder::execute_raw
     pub(crate) async fn into_error(self) -> Error {
         let status = self.inner.status();
+        let attempts = self.attempts;
         match self.body().await {
-            Ok(body) => Error::Api(Box::new(decode::api_error(status, body.as_ref()))),
+            Ok(body) => Error::Api(Box::new(decode::api_error(status, body.as_ref())))
+                .after_attempts(attempts),
             Err(error) => error,
         }
     }
