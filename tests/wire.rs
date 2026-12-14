@@ -68,6 +68,59 @@ fn body(request: &Request) -> &str {
     std::str::from_utf8(&request.body).expect("UTF-8 body")
 }
 
+/// `url()` is the URL that the request is sent to, also with an access
+/// token callback, which `url()` does not call.
+#[tokio::test]
+async fn url_is_the_url_that_is_sent() {
+    let server = server().await;
+    let client = Postgrest::new(server.uri())
+        .access_token(|| async { Ok::<_, std::convert::Infallible>("token") });
+    let queries = [
+        client
+            .from("users")
+            .select("username")
+            .eq("status", "ONLINE")
+            .range(0, 9),
+        client.from("users").select("*").maybe_single(),
+        client
+            .rpc("add", &serde_json::json!({"a": 1, "b": 2}))
+            .get(),
+    ];
+    for query in queries {
+        let url = query.url().expect("the URL builds");
+        query.send().await.expect("request is sent");
+        let requests = server.received_requests().await.expect("recording is on");
+        // wiremock records the host as `localhost`, so compare the rest.
+        let sent = &requests.last().expect("a request").url;
+        let sent = match sent.query() {
+            Some(query) => format!("{}?{query}", sent.path()),
+            None => sent.path().to_owned(),
+        };
+        assert_eq!(url.path_and_query().map(|p| p.as_str()), Some(&*sent));
+        assert!(url.to_string().starts_with(&server.uri()), "{url}");
+    }
+}
+
+/// A bad header or a write body that fails to serialize does not go in the
+/// URL, so `url()` still works.
+#[test]
+fn url_ignores_the_headers_and_a_write_body() {
+    struct Unserializable;
+    impl Serialize for Unserializable {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("no"))
+        }
+    }
+    let client = Postgrest::new("http://localhost:3000").insert_header("apikey", "bad\nkey");
+    let url = client.from("users").auth("tok\n").select("*").url();
+    assert_eq!(
+        url.unwrap().to_string(),
+        "http://localhost:3000/users?select=*"
+    );
+    let url = client.from("users").insert(&Unserializable).url();
+    assert_eq!(url.unwrap().to_string(), "http://localhost:3000/users");
+}
+
 #[tokio::test]
 async fn from_sends_a_plain_get() {
     let request = sent(|client| client.from("users")).await;

@@ -142,6 +142,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Builder::url()` returns the URL that the request is sent to, as an
+  `http::Uri`. It works with an `access_token` callback, which `build()`
+  and `into_http()` refuse
+  ([#188](https://github.com/supabase-community/postgrest-rs/issues/188)).
 - Typed requests and responses with serde: `insert`, `upsert`, `update` and
   `rpc` take any `Serialize` body, and `execute::<T>()` deserializes the
   result ([#35](https://github.com/supabase-community/postgrest-rs/issues/35),

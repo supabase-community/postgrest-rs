@@ -1537,12 +1537,12 @@ impl Builder {
     /// `build` cannot call the async callback of
     /// [`Postgrest::access_token`](crate::Postgrest::access_token): with a
     /// callback, set the token with [`Builder::auth`], or `build` returns
-    /// [`Error::AccessToken`].
+    /// [`Error::AccessToken`]. To see the URL only, use [`Builder::url`].
     pub fn build(self) -> crate::Result<RequestBuilder> {
         if self.access_token.is_some() {
             return Err(Error::AccessToken(
                 "build() and into_http() cannot call the async access token callback; \
-                 set the token with auth()"
+                 set the token with auth(), or call url() to see the URL"
                     .into(),
             ));
         }
@@ -1554,18 +1554,34 @@ impl Builder {
         })
     }
 
+    /// Completes the query string as it is sent: the params of a function
+    /// call read move there from the body, and a `maybe_single` read that
+    /// counts the rows asks for at most two.
+    fn finish_query(&mut self) -> crate::Result<()> {
+        if self.rpc && self.is_read() {
+            let params = self.body.take().transpose().map_err(Error::Serialize)?;
+            self.queries.extend(params_of(&params.unwrap_or_default())?);
+        }
+        if self.maybe_single
+            && self.counts_rows_for_maybe_single()
+            && self.query_mut("limit").is_none()
+        {
+            // Two rows are enough to tell that there is more than one. A
+            // function that returns one value answers `0-0/*` anyway.
+            self.queries.push(("limit".to_owned(), "2".to_owned()));
+        }
+        Ok(())
+    }
+
     fn build_request(mut self) -> crate::Result<RequestBuilder> {
         let is_read = self.is_read();
-        let mut body = self
+        self.finish_query()?;
+        let body = self
             .body
             .take()
             .transpose()
             .map_err(Error::Serialize)?
             .unwrap_or_default();
-        if self.rpc && is_read {
-            self.queries.extend(params_of(&body)?);
-            body.clear();
-        }
         if let Some(schema) = self.schema.take() {
             let key = if is_read {
                 "Accept-Profile"
@@ -1580,14 +1596,6 @@ impl Builder {
             .header_value(is_read, self.can_limit(), select_rows)
         {
             self.headers.map.insert("Prefer", prefer);
-        }
-        if self.maybe_single
-            && self.counts_rows_for_maybe_single()
-            && self.query_mut("limit").is_none()
-        {
-            // Two rows are enough to tell that there is more than one. A
-            // function that returns one value answers `0-0/*` anyway.
-            self.queries.push(("limit".to_owned(), "2".to_owned()));
         }
         if !is_read {
             self.headers
@@ -1781,6 +1789,49 @@ impl Builder {
         let request = http::Request::try_from(request).map_err(Error::request)?;
         let request = request.map(|body| body.as_bytes().unwrap_or_default().to_vec());
         Ok((request, decoder))
+    }
+
+    /// The URL that the request is sent to, with its query string, for
+    /// example to log or debug a query.
+    ///
+    /// Unlike [`Builder::build`] and [`Builder::into_http`], `url` works
+    /// with an access token callback, which it does not call: the token
+    /// goes in a header, not in the URL. Headers and a write body do not
+    /// matter here. Returns [`Error::Serialize`] if the params of a function
+    /// call read with [`Builder::get`] cannot be serialized, and
+    /// [`Error::Request`] if the base URL of the client does not parse.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// # fn run() -> postgrest::Result<()> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let url = client
+    ///     .from("users")
+    ///     .select("username")
+    ///     .eq("status", "ONLINE")
+    ///     .url()?;
+    /// assert_eq!(
+    ///     url.to_string(),
+    ///     "https://your.postgrest.endpoint/users?select=username&status=eq.ONLINE"
+    /// );
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn url(&self) -> crate::Result<http::Uri> {
+        let mut builder = self.clone();
+        builder.finish_query()?;
+        // Only the URL and the query string: no header or body can fail.
+        let request = builder
+            .client
+            .request(Method::GET, builder.url)
+            .query(&builder.queries)
+            .build()
+            .map_err(Error::request)?;
+        let request = http::Request::try_from(request).map_err(Error::request)?;
+        Ok(request.uri().clone())
     }
 
     /// How to read the response to this request.

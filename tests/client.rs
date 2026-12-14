@@ -725,3 +725,21 @@ async fn postgrest_writes_no_rows_for_a_scalar_body() -> Result<(), Box<dyn Erro
     }
     Ok(())
 }
+
+/// `url()` with an access token callback: the URL alone, fetched without
+/// the token, gets the rows of the query.
+#[tokio::test]
+async fn url_gets_the_rows_of_the_query() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL)
+        .access_token(|| async { Ok::<_, std::convert::Infallible>("not called by url()") });
+    let url = client
+        .from("users")
+        .select("username")
+        .eq("username", "supabot")
+        .url()?;
+
+    let body = reqwest::get(url.to_string()).await?.text().await?;
+    let rows: Vec<Value> = serde_json::from_str(&body)?;
+    assert_eq!(rows, [json!({"username": "supabot"})]);
+    Ok(())
+}
