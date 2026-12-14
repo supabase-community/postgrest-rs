@@ -82,6 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | --- | --- |
   | `insert(..).execute()` returning rows | `insert(..).select("*").execute()` |
   | `delete().execute()` returning rows | `delete().select("*").execute()` |
+  | `update(..).single()` or `.maybe_single()` returning the row | `update(..).select("*").single()` |
 - Ordering takes `OrderOptions`
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)):
   `order("name", OrderOptions::default().descending().nulls_last())`

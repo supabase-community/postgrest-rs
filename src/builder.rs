@@ -814,6 +814,9 @@ impl Builder {
 
     /// Retrieves only one row from the result.
     ///
+    /// On an insert, upsert, update or delete, add [`Builder::select`] to get
+    /// the row: without it, PostgREST returns no body.
+    ///
     /// # Example
     ///
     /// ```
@@ -859,7 +862,8 @@ impl Builder {
     /// [`Builder::send`] return that array.
     /// An insert, update or delete asks PostgREST for one object, as
     /// [`Builder::single`] does, so PostgREST rolls back a change to more
-    /// than one row.
+    /// than one row. Add [`Builder::select`] to get the row: without it, the
+    /// result is `None` whether or not a row changed.
     ///
     /// # Example
     ///

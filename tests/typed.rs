@@ -158,10 +158,39 @@ async fn maybe_single_update_with_no_row_is_none() -> Result<(), PostgrestError>
         .from("messages")
         .eq("id", "-1")
         .update(&serde_json::json!({"message": "never written"}))
+        .select("*")
         .maybe_single()
         .execute()
         .await?;
     assert!(message.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn maybe_single_update_with_select_returns_the_row() -> Result<(), Box<dyn std::error::Error>>
+{
+    let client = Postgrest::new(REST_URL);
+    let text = "maybe_single update";
+    let row = NewMessage {
+        message: text,
+        channel_id: 1,
+        username: "supabot",
+    };
+    let clean_up = || client.from("messages").eq("message", text).delete();
+    clean_up().execute::<()>().await?;
+    client.from("messages").insert(&row).execute::<()>().await?;
+
+    let updated: Option<Message> = client
+        .from("messages")
+        .eq("message", text)
+        .update(&serde_json::json!({"channel_id": 2}))
+        .select("*")
+        .maybe_single()
+        .execute()
+        .await?;
+    clean_up().execute::<()>().await?;
+
+    assert_eq!(updated.map(|m| m.message).as_deref(), Some(text));
     Ok(())
 }
 
