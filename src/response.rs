@@ -47,7 +47,7 @@ impl Response {
     /// [`Builder::planned_count`]: crate::Builder::planned_count
     /// [`Builder::estimated_count`]: crate::Builder::estimated_count
     pub fn count(&self) -> Option<u64> {
-        decode::count(self.inner.headers())
+        decode::content_range(self.inner.headers()).and_then(decode::total)
     }
 
     /// Reads the body as text.
@@ -85,9 +85,10 @@ impl Response {
     where
         T: DeserializeOwned,
     {
-        let (status, headers) = (self.inner.status(), self.inner.headers().clone());
+        let status = self.inner.status();
+        let content_range = decode::content_range(self.inner.headers()).map(str::to_owned);
         let body = self.body().await?;
-        decoder.read(status, &headers, body.as_ref())
+        decoder.read(status, content_range.as_deref(), body.as_ref())
     }
 
     /// The PostgREST error of a non-success response, for

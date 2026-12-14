@@ -1437,14 +1437,16 @@ impl Builder {
             self.headers.map.insert("Prefer", prefer);
         }
         if is_read && !self.rpc && self.maybe_single && self.query_mut("limit").is_none() {
-            // Two rows are enough to tell that there is more than one.
+            // A table read: two rows are enough to tell that there is more
+            // than one. A function may return one value, which a limit does
+            // not fit.
             self.queries.push(("limit".to_owned(), "2".to_owned()));
         }
         if !is_read {
             self.headers
                 .map
                 .insert("Content-Type", HeaderValue::from_static("application/json"));
-            if self.maybe_single && !self.rpc {
+            if self.maybe_single && !self.counts_rows_for_maybe_single() {
                 // Lets PostgREST roll back a change to more than one row.
                 self.headers
                     .map
@@ -1620,8 +1622,7 @@ impl Builder {
 
     /// How to read the response to this request.
     fn decoder(&self) -> Decoder {
-        // A function call is a read for `maybe_single`, whatever its method.
-        let decoder = Decoder::new(self.maybe_single, self.is_read() || self.rpc);
+        let decoder = Decoder::new(self.maybe_single, self.counts_rows_for_maybe_single());
         // A function call with `head()` may have fallen back to a `POST`,
         // which returns its rows: they are not read.
         if self.head && self.rpc {
@@ -1629,6 +1630,13 @@ impl Builder {
         } else {
             decoder
         }
+    }
+
+    /// Whether `maybe_single` counts the rows on the client, as the
+    /// maybe_single_row spec says for a read and for any function call. For
+    /// a table write, PostgREST counts them and rolls back more than one.
+    fn counts_rows_for_maybe_single(&self) -> bool {
+        self.is_read() || self.rpc
     }
 
     /// Sends the PostgREST request and returns the response as it is: a

@@ -78,7 +78,7 @@ impl Decoder {
     {
         self.read(
             response.status(),
-            response.headers(),
+            content_range(response.headers()),
             response.body().as_ref(),
         )
     }
@@ -86,7 +86,7 @@ impl Decoder {
     pub(crate) fn read<T: DeserializeOwned>(
         &self,
         status: StatusCode,
-        headers: &HeaderMap,
+        content_range: Option<&str>,
         body: &[u8],
     ) -> Result<(T, Option<u64>), PostgrestError> {
         if !status.is_success() {
@@ -98,10 +98,10 @@ impl Decoder {
         }
         let body = if self.without_rows { &[][..] } else { body };
         let rows = match self.shape {
-            Shape::MaybeSingleRead => at_most_one(body, range_rows(headers))?,
+            Shape::MaybeSingleRead => at_most_one(body, content_range.and_then(range_rows))?,
             Shape::Json | Shape::MaybeSingleWrite => from_json(body)?,
         };
-        Ok((rows, count(headers)))
+        Ok((rows, content_range.and_then(total)))
     }
 }
 
@@ -110,11 +110,14 @@ pub(crate) fn api_error(status: StatusCode, body: &[u8]) -> ApiError {
     ApiError::new(status.as_u16(), String::from_utf8_lossy(body).into_owned())
 }
 
-/// The total number of rows, from the `Content-Range` header (`0-24/3573` or
-/// `*/3573`).
-pub(crate) fn count(headers: &HeaderMap) -> Option<u64> {
-    let range = headers.get("content-range")?.to_str().ok()?;
-    let (_, total) = range.split_once('/')?;
+/// The `Content-Range` header, such as `0-24/3573`.
+pub(crate) fn content_range(headers: &HeaderMap) -> Option<&str> {
+    headers.get("content-range")?.to_str().ok()
+}
+
+/// The total number of rows in a `Content-Range` (`0-24/3573` or `*/3573`).
+pub(crate) fn total(content_range: &str) -> Option<u64> {
+    let (_, total) = content_range.split_once('/')?;
     total.parse().ok()
 }
 
@@ -141,11 +144,10 @@ fn null<T: DeserializeOwned>() -> Result<T, PostgrestError> {
     from_json(b"")
 }
 
-/// The number of rows in the `Content-Range` header: `3-5/*` is 3 rows and
-/// `*/0` is none.
-fn range_rows(headers: &HeaderMap) -> Option<u64> {
-    let range = headers.get("content-range")?.to_str().ok()?;
-    let (rows, _) = range.split_once('/')?;
+/// The number of rows in a `Content-Range`: `3-5/*` is 3 rows and `*/0` is
+/// none.
+fn range_rows(content_range: &str) -> Option<u64> {
+    let (rows, _) = content_range.split_once('/')?;
     if rows == "*" {
         return Some(0);
     }
@@ -161,33 +163,35 @@ fn range_rows(headers: &HeaderMap) -> Option<u64> {
 /// array of one, or else the body itself (a function that returns `int[]`).
 /// More than one row is the error PostgREST gives for a single object.
 fn at_most_one<T: DeserializeOwned>(body: &[u8], rows: Option<u64>) -> Result<T, PostgrestError> {
-    let value: Option<Value> = if body.is_empty() {
-        None
-    } else {
-        Some(serde_json::from_slice(body).map_err(PostgrestError::Deserialize)?)
-    };
+    match rows {
+        Some(0) => return null(),
+        Some(2..) => return Err(more_than_one_row()),
+        _ => {}
+    }
+    let value: Value = from_json(body)?;
     let rows = rows.unwrap_or(match &value {
-        None => 0,
-        Some(Value::Array(items)) => items.len() as u64,
-        Some(_) => 1,
+        Value::Null => 0,
+        Value::Array(items) => items.len() as u64,
+        _ => 1,
     });
     let row = match (rows, value) {
-        (0, _) | (1, None) => Value::Null,
-        (1, Some(Value::Array(mut items))) if items.len() == 1 => items.remove(0),
-        (1, Some(value)) => value,
-        _ => {
-            let body = serde_json::json!({
-                "code": "PGRST116",
-                "message": "Cannot coerce the result to a single JSON object",
-                "details": "The result contains more than one row",
-            });
-            return Err(PostgrestError::Api(Box::new(ApiError::new(
-                406,
-                body.to_string(),
-            ))));
-        }
+        (0, _) => Value::Null,
+        (1, Value::Array(mut items)) if items.len() == 1 => items.remove(0),
+        (1, value) => value,
+        _ => return Err(more_than_one_row()),
     };
     serde_json::from_value(row).map_err(PostgrestError::Deserialize)
+}
+
+/// The error PostgREST gives when more than one row matches a request for
+/// one object.
+fn more_than_one_row() -> PostgrestError {
+    let body = serde_json::json!({
+        "code": "PGRST116",
+        "message": "Cannot coerce the result to a single JSON object",
+        "details": "The result contains more than one row",
+    });
+    PostgrestError::Api(Box::new(ApiError::new(406, body.to_string())))
 }
 
 #[cfg(test)]
