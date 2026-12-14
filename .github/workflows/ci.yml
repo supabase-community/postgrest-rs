@@ -35,6 +35,12 @@ jobs:
       - name: Check with no default features
         run: cargo check --all-targets --no-default-features
 
+      # `include` in Cargo.toml lists what the package holds. The dry run
+      # builds the crate from the package alone, so it fails when `include`
+      # leaves out a file the build needs. It reuses the builds above.
+      - name: Package dry run
+        run: cargo publish --dry-run --locked --all-features
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
