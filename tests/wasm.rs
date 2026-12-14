@@ -92,6 +92,7 @@ async fn api_error_keeps_postgrest_fields() {
 #[wasm_bindgen_test]
 async fn unreachable_server_is_a_request_error() {
     // Port 1 is on fetch's list of bad ports, which fails before connecting.
+    // The request is retried, so the waits run on `setTimeout`.
     let result = Postgrest::new("http://localhost:59999")
         .from("users")
         .execute::<serde_json::Value>()
@@ -118,10 +119,10 @@ async fn a_slow_call_times_out() {
     );
 }
 
-/// Retries wait with `setTimeout` on wasm32: each attempt of a slow `GET`
-/// call times out, and the request makes 4 of them before it fails.
+/// `Postgrest::timeout` is one deadline for the whole request: a slow `GET`
+/// call that reaches it is not sent again.
 #[wasm_bindgen_test]
-async fn a_slow_get_call_is_tried_4_times() {
+async fn a_slow_get_call_times_out_once() {
     let start = js_sys::Date::now();
     let result = Postgrest::new(REST_URL)
         .timeout(std::time::Duration::from_millis(200))
@@ -135,7 +136,7 @@ async fn a_slow_get_call_is_tried_4_times() {
         "{result:?}"
     );
     let elapsed = js_sys::Date::now() - start;
-    assert!(elapsed >= 800.0, "{elapsed} ms");
+    assert!(elapsed < 800.0, "{elapsed} ms");
 }
 
 /// The callback and its future need not be `Send` on wasm32.
@@ -156,18 +157,23 @@ async fn the_access_token_callback_sets_the_role() {
     assert_eq!(users.code.as_deref(), Some("42501"), "{users:?}");
 }
 
-/// `fetch` takes a timeout in `i32` milliseconds: a longer one is clamped,
-/// not a panic.
+/// `fetch` takes a timeout in `i32` milliseconds (about 24.8 days): a
+/// longer one is clamped, not a panic.
 #[wasm_bindgen_test]
 async fn a_very_long_timeout_works() {
-    let users: Vec<User> = Postgrest::new(REST_URL)
-        .timeout(std::time::Duration::MAX)
-        .from("users")
-        .select("username")
-        .eq("username", "supabot")
-        .execute()
-        .await
-        .unwrap();
+    for timeout in [
+        std::time::Duration::MAX,
+        std::time::Duration::from_secs(30 * 86_400),
+    ] {
+        let users: Vec<User> = Postgrest::new(REST_URL)
+            .timeout(timeout)
+            .from("users")
+            .select("username")
+            .eq("username", "supabot")
+            .execute()
+            .await
+            .unwrap();
 
-    assert_eq!(users.len(), 1);
+        assert_eq!(users.len(), 1);
+    }
 }

@@ -59,3 +59,18 @@ pub fn header<'a>(request: &'a wiremock::Request, name: &str) -> Option<&'a str>
         .get(name)
         .map(|value| value.to_str().expect("ASCII header"))
 }
+
+/// The requests that a mock server received.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn received(server: &wiremock::MockServer) -> Vec<wiremock::Request> {
+    server.received_requests().await.expect("recording is on")
+}
+
+/// PostgREST's `401` for a token it rejects (RFC 6750, section 3.1).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn invalid_token() -> wiremock::ResponseTemplate {
+    wiremock::ResponseTemplate::new(401).insert_header(
+        "www-authenticate",
+        r#"Bearer error="invalid_token", error_description="JWT expired""#,
+    )
+}

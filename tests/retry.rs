@@ -8,7 +8,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{REST_URL, api_error, header};
+use common::{REST_URL, api_error, header, received};
 use postgrest::{Error, Postgrest};
 use serde_json::{Value, json};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers};
@@ -31,10 +31,6 @@ async fn server_failing(times: u64, first: ResponseTemplate) -> MockServer {
         .mount(&server)
         .await;
     server
-}
-
-async fn received(server: &MockServer) -> Vec<Request> {
-    server.received_requests().await.expect("recording is on")
 }
 
 fn retry_counts(requests: &[Request]) -> Vec<Option<&str>> {
@@ -156,14 +152,24 @@ async fn a_retry_after_over_30_seconds_is_the_result() {
     assert_eq!(received(&server).await.len(), 1);
 }
 
+/// A client whose own timeout, of one attempt, is `timeout`. The timeout of
+/// `Postgrest::timeout` is one deadline for the whole request instead.
+fn timing_out_each_attempt(url: &str, timeout: Duration) -> Postgrest {
+    let client = postgrest::reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(postgrest::reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    Postgrest::with_client(url, client)
+}
+
 /// The timeout of one attempt is a network failure, which is retried.
 #[tokio::test]
 async fn a_timed_out_attempt_is_retried() {
     let slow = ResponseTemplate::new(200).set_delay(Duration::from_secs(2));
     let server = server_failing(1, slow).await;
 
-    let rows: Vec<Value> = Postgrest::new(server.uri())
-        .timeout(Duration::from_millis(200))
+    let rows: Vec<Value> = timing_out_each_attempt(&server.uri(), Duration::from_millis(200))
         .from("users")
         .execute()
         .await
@@ -233,11 +239,11 @@ async fn send_retries_too() {
     assert_eq!(resp.status(), 200);
 }
 
-/// Against PostgREST: each attempt of a slow `GET` call times out, and the
-/// request makes 4 of them before it fails.
+/// Against PostgREST: each attempt of a slow `GET` call times out on the
+/// client's own timeout, and the request makes 4 of them before it fails.
 #[tokio::test]
 async fn postgrest_slow_get_call_is_tried_4_times() {
-    let client = Postgrest::new(REST_URL).timeout(Duration::from_millis(200));
+    let client = timing_out_each_attempt(REST_URL, Duration::from_millis(200));
     let call = || client.rpc("sleep", &json!({"seconds": 1})).get();
 
     let start = Instant::now();

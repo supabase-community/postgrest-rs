@@ -71,7 +71,8 @@ let client = Postgrest::new("https://your.supabase.endpoint/rest/v1")
 
 `.timeout(Duration::from_secs(10))` sets a timeout for every request, also on
 wasm32. A `GET` or `HEAD` request that fails with a network error or a `503`
-is retried, at most 4 attempts in all; `.retry(false)` turns this off. For other HTTP client settings (proxies, TLS), pass your own client
+is retried, at most 4 attempts in all; `.retry(false)` turns this off. The
+timeout covers the whole request, retries and their waits included. For other HTTP client settings (proxies, TLS), pass your own client
 with `Postgrest::with_client(url, client)`. `postgrest::reqwest` is the
 reqwest version this crate uses.
 
