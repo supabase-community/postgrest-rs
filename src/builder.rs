@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     Decoder, Error, Response, access_token::AccessToken, decode::check_rollback,
-    filter::push_quoted,
+    filter::push_quoted, retry,
 };
 use reqwest::{
     Client, Method, RequestBuilder,
@@ -110,6 +110,8 @@ pub struct Builder {
     pub(crate) access_token: Option<AccessToken>,
     /// The timeout of `Postgrest::timeout`.
     pub(crate) timeout: Option<Duration>,
+    /// Set by `Postgrest::retry` and `Builder::retry`.
+    pub(crate) retry: bool,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
@@ -425,6 +427,7 @@ impl Builder {
             rpc: false,
             access_token: None,
             timeout: None,
+            retry: true,
             client,
         };
         builder
@@ -432,6 +435,23 @@ impl Builder {
             .map
             .insert("Accept", HeaderValue::from_static("application/json"));
         builder
+    }
+
+    /// Turns automatic retries on or off for this request, in place of the
+    /// client's [`Postgrest::retry`](crate::Postgrest::retry) switch, which
+    /// says which requests retry and how.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("table").select("*").retry(false);
+    /// ```
+    pub fn retry(mut self, enabled: bool) -> Self {
+        self.retry = enabled;
+        self
     }
 
     /// Authenticates the request with JWT.
@@ -1805,8 +1825,15 @@ impl Builder {
         renewal.with_token(&token).send_once().await
     }
 
+    /// Sends the request, with the automatic retries of a `GET` or `HEAD`.
     async fn send_once(self) -> crate::Result<Response> {
-        let resp = self.build_request()?.send().await;
+        let retry = self.retry;
+        let (client, request) = self.build_request()?.build_split();
+        let request = request.map_err(Error::request)?;
+        if retry && retry::may_retry(request.method()) {
+            return retry::send(&client, request).await;
+        }
+        let resp = client.execute(request).await;
         resp.map(Response::new).map_err(Error::request)
     }
 }

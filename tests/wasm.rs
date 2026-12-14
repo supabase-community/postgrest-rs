@@ -118,6 +118,26 @@ async fn a_slow_call_times_out() {
     );
 }
 
+/// Retries wait with `setTimeout` on wasm32: each attempt of a slow `GET`
+/// call times out, and the request makes 4 of them before it fails.
+#[wasm_bindgen_test]
+async fn a_slow_get_call_is_tried_4_times() {
+    let start = js_sys::Date::now();
+    let result = Postgrest::new(REST_URL)
+        .timeout(std::time::Duration::from_millis(200))
+        .rpc("sleep", &serde_json::json!({"seconds": 1}))
+        .get()
+        .execute::<serde_json::Value>()
+        .await;
+
+    assert!(
+        matches!(&result, Err(postgrest::Error::Request(error)) if error.is_timeout()),
+        "{result:?}"
+    );
+    let elapsed = js_sys::Date::now() - start;
+    assert!(elapsed >= 800.0, "{elapsed} ms");
+}
+
 /// The callback and its future need not be `Send` on wasm32.
 #[wasm_bindgen_test]
 async fn the_access_token_callback_sets_the_role() {

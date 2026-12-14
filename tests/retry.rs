@@ -1,0 +1,263 @@
+//! Automatic retry of `GET` and `HEAD` (database.configuration.auto_retry):
+//! https://github.com/supabase/sdk/blob/main/packages/capability-matrix/specs/database/configuration/auto_retry.md
+
+// These tests use Tokio or a native HTTP client; tests/wasm.rs covers wasm32.
+#![cfg(not(target_arch = "wasm32"))]
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::{REST_URL, api_error, header};
+use postgrest::{Error, Postgrest};
+use serde_json::{Value, json};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers};
+
+/// A `503` with `Retry-After: 1`, so the wait is one second, not random.
+fn unavailable() -> ResponseTemplate {
+    ResponseTemplate::new(503).insert_header("retry-after", "1")
+}
+
+/// A server that answers `first` to the first `times` requests, then `200`.
+async fn server_failing(times: u64, first: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(matchers::any())
+        .respond_with(first)
+        .up_to_n_times(times)
+        .mount(&server)
+        .await;
+    Mock::given(matchers::any())
+        .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn received(server: &MockServer) -> Vec<Request> {
+    server.received_requests().await.expect("recording is on")
+}
+
+fn retry_counts(requests: &[Request]) -> Vec<Option<&str>> {
+    requests
+        .iter()
+        .map(|r| header(r, "x-retry-count"))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_503_is_retried_with_x_retry_count() {
+    let server = server_failing(1, unavailable()).await;
+
+    let rows: Vec<Value> = Postgrest::new(server.uri())
+        .from("users")
+        .execute()
+        .await
+        .unwrap();
+
+    assert!(rows.is_empty());
+    assert_eq!(retry_counts(&received(&server).await), [None, Some("1")]);
+}
+
+/// A `520` (a proxy's unknown error) is retried too, and a function call
+/// sent as `GET` retries like a read.
+#[tokio::test]
+async fn a_520_is_retried_for_a_get_call() {
+    let server = server_failing(
+        1,
+        ResponseTemplate::new(520).insert_header("retry-after", "1"),
+    )
+    .await;
+
+    Postgrest::new(server.uri())
+        .rpc("f", &json!({"a": 1}))
+        .get()
+        .execute::<Value>()
+        .await
+        .unwrap();
+
+    assert_eq!(received(&server).await.len(), 2);
+}
+
+/// At most 4 attempts; the last response is the result.
+#[tokio::test]
+async fn the_fourth_attempt_is_the_last() {
+    let server = server_failing(10, unavailable()).await;
+
+    let error = api_error(
+        Postgrest::new(server.uri())
+            .from("users")
+            .execute::<Value>()
+            .await,
+    );
+
+    assert_eq!(error.status, 503);
+    assert_eq!(
+        retry_counts(&received(&server).await),
+        [None, Some("1"), Some("2"), Some("3")]
+    );
+}
+
+/// A write could take effect twice, so it is never sent again; neither is a
+/// function call sent as `POST`.
+#[tokio::test]
+async fn a_post_is_not_retried() {
+    let server = server_failing(1, unavailable()).await;
+    let client = Postgrest::new(server.uri());
+
+    let insert = client
+        .from("users")
+        .insert(&json!({"id": 1}))
+        .execute::<()>()
+        .await;
+    assert_eq!(api_error(insert).status, 503);
+    assert_eq!(received(&server).await.len(), 1);
+    let server = server_failing(1, unavailable()).await;
+    let call = Postgrest::new(server.uri())
+        .rpc("f", &json!({}))
+        .execute::<Value>()
+        .await;
+    assert_eq!(api_error(call).status, 503);
+    assert_eq!(received(&server).await.len(), 1);
+}
+
+/// Every other status, `500` included, is the database's answer.
+#[tokio::test]
+async fn a_500_is_not_retried() {
+    let server = server_failing(1, ResponseTemplate::new(500)).await;
+
+    let error = api_error(
+        Postgrest::new(server.uri())
+            .from("users")
+            .execute::<Value>()
+            .await,
+    );
+
+    assert_eq!(error.status, 500);
+    assert_eq!(received(&server).await.len(), 1);
+}
+
+/// A server that asks for more than 30 seconds will still fail by then.
+#[tokio::test]
+async fn a_retry_after_over_30_seconds_is_the_result() {
+    let server = server_failing(
+        1,
+        ResponseTemplate::new(503).insert_header("retry-after", "31"),
+    )
+    .await;
+
+    let error = api_error(
+        Postgrest::new(server.uri())
+            .from("users")
+            .execute::<Value>()
+            .await,
+    );
+
+    assert_eq!(error.status, 503);
+    assert_eq!(received(&server).await.len(), 1);
+}
+
+/// The timeout of one attempt is a network failure, which is retried.
+#[tokio::test]
+async fn a_timed_out_attempt_is_retried() {
+    let slow = ResponseTemplate::new(200).set_delay(Duration::from_secs(2));
+    let server = server_failing(1, slow).await;
+
+    let rows: Vec<Value> = Postgrest::new(server.uri())
+        .timeout(Duration::from_millis(200))
+        .from("users")
+        .execute()
+        .await
+        .unwrap();
+
+    assert!(rows.is_empty());
+    assert_eq!(retry_counts(&received(&server).await), [None, Some("1")]);
+}
+
+/// A dropped connection is a network failure: each of the 4 attempts
+/// reaches the server, and the last error is the result.
+#[tokio::test]
+async fn a_dropped_connection_is_retried() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let accepted = std::thread::spawn(move || {
+        // Each connection is closed before any response.
+        listener.incoming().take(4).count()
+    });
+
+    let result = Postgrest::new(url).from("users").execute::<Value>().await;
+
+    assert!(matches!(result, Err(Error::Request(_))), "{result:?}");
+    assert_eq!(accepted.join().unwrap(), 4);
+}
+
+/// `retry(false)` on the client turns retries off, and `retry` on a request
+/// replaces the client's switch in either direction.
+#[tokio::test]
+async fn retry_switches_per_client_and_per_request() {
+    let server = server_failing(1, unavailable()).await;
+    let off = Postgrest::new(server.uri()).retry(false);
+    assert_eq!(
+        api_error(off.from("users").execute::<Value>().await).status,
+        503
+    );
+    assert_eq!(received(&server).await.len(), 1);
+
+    let server = server_failing(1, unavailable()).await;
+    let off = Postgrest::new(server.uri()).retry(false);
+    off.from("users")
+        .retry(true)
+        .execute::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(received(&server).await.len(), 2);
+
+    let server = server_failing(1, unavailable()).await;
+    let on = Postgrest::new(server.uri());
+    let error = api_error(on.from("users").retry(false).execute::<Value>().await);
+    assert_eq!(error.status, 503);
+    assert_eq!(received(&server).await.len(), 1);
+}
+
+/// `send` retries as `execute` does: the caller never sees a response that
+/// a later attempt replaced.
+#[tokio::test]
+async fn send_retries_too() {
+    let server = server_failing(1, unavailable()).await;
+
+    let resp = Postgrest::new(server.uri())
+        .from("users")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 200);
+}
+
+/// Against PostgREST: each attempt of a slow `GET` call times out, and the
+/// request makes 4 of them before it fails.
+#[tokio::test]
+async fn postgrest_slow_get_call_is_tried_4_times() {
+    let client = Postgrest::new(REST_URL).timeout(Duration::from_millis(200));
+    let call = || client.rpc("sleep", &json!({"seconds": 1})).get();
+
+    let start = Instant::now();
+    let result = call().execute::<Value>().await;
+    assert!(
+        matches!(&result, Err(Error::Request(e)) if e.is_timeout()),
+        "{result:?}"
+    );
+    assert!(
+        start.elapsed() >= Duration::from_millis(800),
+        "{:?}",
+        start.elapsed()
+    );
+
+    let start = Instant::now();
+    let once = call().retry(false).execute::<Value>().await;
+    assert!(matches!(once, Err(Error::Request(_))), "{once:?}");
+    assert!(
+        start.elapsed() < Duration::from_millis(800),
+        "{:?}",
+        start.elapsed()
+    );
+}

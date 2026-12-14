@@ -106,6 +106,7 @@ mod decode;
 mod error;
 mod filter;
 mod response;
+mod retry;
 
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -150,6 +151,7 @@ pub struct Postgrest {
     headers: Headers,
     access_token: Option<AccessToken>,
     timeout: Option<Duration>,
+    retry: bool,
     client: Client,
 }
 
@@ -228,6 +230,7 @@ impl Postgrest {
             headers,
             access_token: None,
             timeout: None,
+            retry: true,
             client,
         }
     }
@@ -363,7 +366,8 @@ impl Postgrest {
     /// no timeout. It replaces the timeout of a client passed to
     /// [`Postgrest::with_client`]. It applies to each HTTP request: the
     /// callback of [`Postgrest::access_token`] is not part of it, and the
-    /// second request of a token renewal gets a timeout of its own. The
+    /// second request of a token renewal and each attempt of an automatic
+    /// [`retry`](Postgrest::retry) get a timeout of their own. The
     /// request of [`Builder::into_http`] has no timeout: set it on the
     /// client that sends it.
     ///
@@ -384,6 +388,36 @@ impl Postgrest {
     /// ```
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
+        self
+    }
+
+    /// Returns this client with automatic retries on (the default) or off.
+    ///
+    /// With retries on, a `GET` or `HEAD` request is sent again after a
+    /// network failure (no connection, a dropped connection, or the
+    /// [`timeout`](Postgrest::timeout) of one attempt) or a `503` or `520`
+    /// response, at most 4 attempts in all. The last attempt's response or
+    /// error is the result. Before the n-th retry, the client waits the
+    /// response's `Retry-After`, or a random time up to 1, 2 and then 4
+    /// seconds, and it sends `X-Retry-Count: n`. A `Retry-After` over 30
+    /// seconds ends the retries. Other methods are never sent again, because
+    /// a write could take effect twice: a function call is retried only
+    /// when it is sent as `GET`, with [`Builder::get`].
+    ///
+    /// [`Builder::retry`] replaces this switch for one request. Retries
+    /// apply to [`Builder::execute`], [`Builder::send`] and the other send
+    /// methods; the request of [`Builder::into_http`] is sent once by your
+    /// own client. Drop the future to cancel a request, waits included.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint").retry(false);
+    /// ```
+    pub fn retry(mut self, enabled: bool) -> Self {
+        self.retry = enabled;
         self
     }
 
@@ -460,6 +494,7 @@ impl Postgrest {
         );
         builder.access_token = self.access_token.clone();
         builder.timeout = self.timeout;
+        builder.retry = self.retry;
         builder
     }
 }
