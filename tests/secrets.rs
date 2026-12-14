@@ -37,17 +37,20 @@ fn debug_keeps_header_names() {
     assert!(debug.contains("authorization"), "{debug}");
 }
 
+/// `rls_tester` may not insert into `rls_notes` (no INSERT policy), while
+/// the anon role (`postgres`) may. So a row-level security error proves that
+/// PostgREST got the JWT.
 #[tokio::test]
 async fn hidden_jwt_is_still_sent() {
-    let rows: Vec<Value> = client()
+    let result = client()
         .from("rls_notes")
         .auth(RLS_TESTER_JWT)
-        .select("id")
-        .execute()
-        .await
-        .expect("PostgREST accepts the rls_tester JWT");
+        .insert(&serde_json::json!({ "note": "blocked" }))
+        .execute::<Vec<Value>>()
+        .await;
 
-    assert!(rows.iter().all(|row| row.get("id").is_some()));
+    let error = api_error(result);
+    assert_eq!(error.code.as_deref(), Some("42501"), "{error:?}");
 }
 
 #[tokio::test]

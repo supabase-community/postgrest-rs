@@ -153,6 +153,11 @@ impl Postgrest {
     /// or to share one connection pool with the rest of your application.
     /// An escape hatch: see [`postgrest::reqwest`](crate::reqwest).
     ///
+    /// `Debug` for `Postgrest` prints `client`, with its default headers.
+    /// Prefer [`Postgrest::insert_header`] for a key: `Debug` hides its
+    /// value. For a key in the client's default headers, mark the value
+    /// with `HeaderValue::set_sensitive(true)`.
+    ///
     /// # Example
     ///
     /// ```
@@ -222,7 +227,7 @@ impl Postgrest {
         header_value: impl AsRef<str>,
     ) -> Self {
         self.headers
-            .insert_user(header_name.as_ref(), header_value.as_ref());
+            .insert_secret(header_name.as_ref(), header_value.as_ref());
         self
     }
 
