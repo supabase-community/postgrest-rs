@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::REST_URL;
+use common::{REST_URL, postgrest_major};
 use postgrest::{Builder, OrderOptions, Postgrest, TextSearchOptions};
 use serde::Deserialize;
 
@@ -15,12 +15,23 @@ struct User {
     username: String,
 }
 
-/// The usernames that `filter` keeps, in order. Each assertion uses a value
-/// for which a swapped operator keeps other rows.
+/// The users of `tests/db/01-dummy-data.sql`. Other tests add users while
+/// these run, so the filters apply only to these.
+const SEED_USERS: [&str; 5] = [
+    "awailas",
+    "dragarcia",
+    "ihave.special,c:haracter(s)",
+    "kiwicopple",
+    "supabot",
+];
+
+/// The seed usernames that `filter` keeps, in order. Each assertion uses a
+/// value for which a swapped operator keeps other rows.
 async fn usernames(filter: impl FnOnce(Builder) -> Builder) -> Vec<String> {
     let users = Postgrest::new(REST_URL)
         .from("users")
         .select("username")
+        .in_("username", SEED_USERS)
         .order("username", OrderOptions::default());
     let users: Vec<User> = filter(users).execute().await.expect("the filter works");
     users.into_iter().map(|user| user.username).collect()
@@ -98,4 +109,92 @@ async fn text_search_types() {
         .await,
         ["supabot"]
     );
+}
+
+#[tokio::test]
+async fn not_in_keeps_the_other_rows() {
+    assert_eq!(
+        usernames(|b| b.not_in("username", ["supabot", "ihave.special,c:haracter(s)"])).await,
+        ["awailas", "dragarcia", "kiwicopple"]
+    );
+}
+
+#[tokio::test]
+async fn regex_filters_match_case_sensitively_or_not() {
+    assert_eq!(
+        usernames(|b| b.regex("username", "^[ak]")).await,
+        ["awailas", "kiwicopple"]
+    );
+    assert!(usernames(|b| b.regex("username", "^[AK]")).await.is_empty());
+    assert_eq!(
+        usernames(|b| b.regex_icase("username", "^[AK]")).await,
+        ["awailas", "kiwicopple"]
+    );
+}
+
+/// `like(any)`, `like(all)` and `isdistinct` need PostgREST 11.
+#[tokio::test]
+async fn pattern_quantifiers_match_any_or_all_patterns() {
+    if postgrest_major().await < 11 {
+        return;
+    }
+    // A pattern with `,` and `()` goes in quotes.
+    assert_eq!(
+        usernames(|b| b.like_any("username", ["%bot", "ihave.special,c:haracter(s)"])).await,
+        [AT_20[1], "supabot"]
+    );
+    assert_eq!(
+        usernames(|b| b.like_all("username", ["%a%", "%r%"])).await,
+        [AT_20[0], AT_20[1]]
+    );
+    assert!(
+        usernames(|b| b.like_any("username", ["%BOT"]))
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        usernames(|b| b.ilike_any("username", ["%BOT"])).await,
+        ["supabot"]
+    );
+    assert_eq!(
+        usernames(|b| b.ilike_all("username", ["%A%", "%R%"])).await,
+        [AT_20[0], AT_20[1]]
+    );
+}
+
+#[tokio::test]
+async fn is_distinct_keeps_the_rows_with_another_value() {
+    if postgrest_major().await < 11 {
+        return;
+    }
+    assert_eq!(
+        usernames(|b| b.is_distinct("status", "ONLINE")).await,
+        ["kiwicopple"]
+    );
+}
+
+/// `referenced_or` filters the embedded rows, not the main rows.
+#[tokio::test]
+async fn referenced_or_filters_the_embedded_rows() {
+    #[derive(Deserialize)]
+    struct Author {
+        messages: Vec<Message>,
+    }
+    #[derive(Deserialize)]
+    struct Message {
+        message: String,
+    }
+
+    let author: Author = Postgrest::new(REST_URL)
+        .from("users")
+        .select("messages(message)")
+        .eq("username", "supabot")
+        .referenced_or("messages", "message.like.Hello*,message.eq.none")
+        .single()
+        .execute()
+        .await
+        .unwrap();
+
+    let messages: Vec<_> = author.messages.iter().map(|m| m.message.as_str()).collect();
+    assert_eq!(messages, ["Hello World 👋"]);
 }

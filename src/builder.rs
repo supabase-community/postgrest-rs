@@ -224,7 +224,7 @@ fn columns_of(body: &str) -> Option<String> {
 
 /// The query param `key` for the main table, or `table.key` for a
 /// referenced (embedded) table. An empty `table` means the main table.
-fn param_key<'a>(table: Option<&str>, key: &'a str) -> Cow<'a, str> {
+pub(crate) fn param_key<'a>(table: Option<&str>, key: &'a str) -> Cow<'a, str> {
     match table {
         Some(table) if !table.is_empty() => Cow::Owned(format!("{}.{}", table, key)),
         _ => Cow::Borrowed(key),
@@ -2048,6 +2048,70 @@ mod tests {
                 "value {value:?}"
             );
         }
+    }
+
+    #[test]
+    fn not_in_quotes_values_as_in_does() {
+        let builder = table_builder().not_in("name", ["China", "a,b"]);
+        assert_eq!(query_values(&builder, "name"), [r#"not.in.(China,"a,b")"#]);
+    }
+
+    #[test]
+    fn pattern_quantifiers_send_an_array_of_patterns() {
+        let builder = table_builder()
+            .like_all("a", ["%x%", "y*"])
+            .like_any("b", ["x"])
+            .ilike_all("c", ["x", "y"])
+            .ilike_any("d", ["%X"]);
+        assert_eq!(query_values(&builder, "a"), ["like(all).{*x*,y*}"]);
+        assert_eq!(query_values(&builder, "b"), ["like(any).{x}"]);
+        assert_eq!(query_values(&builder, "c"), ["ilike(all).{x,y}"]);
+        assert_eq!(query_values(&builder, "d"), ["ilike(any).{*X}"]);
+    }
+
+    /// The patterns go in a PostgreSQL array literal, where `{`, `}` and
+    /// an unquoted `NULL` have a meaning too.
+    #[test]
+    fn pattern_quantifiers_quote_array_elements() {
+        let cases = [
+            ("a,b", r#""a,b""#),
+            ("{x}", r#""{x}""#),
+            ("a b", r#""a b""#),
+            (r#"say "hi""#, r#""say \"hi\"""#),
+            (r"back\slash", r#""back\\slash""#),
+            ("", r#""""#),
+            ("NULL", r#""NULL""#),
+            ("null", r#""null""#),
+            ("(s)", r#""(s)""#),
+        ];
+        for (pattern, quoted) in cases {
+            let builder = table_builder().like_any("name", [pattern, "x"]);
+            assert_eq!(
+                query_values(&builder, "name"),
+                [format!("like(any).{{{quoted},x}}")],
+                "pattern {pattern:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn regex_is_distinct_and_their_operators() {
+        let builder = table_builder()
+            .regex("a", "^x.*$")
+            .regex_icase("b", "^X")
+            .is_distinct("c", "ONLINE");
+        assert_eq!(query_values(&builder, "a"), ["match.^x.*$"]);
+        assert_eq!(query_values(&builder, "b"), ["imatch.^X"]);
+        assert_eq!(query_values(&builder, "c"), ["isdistinct.ONLINE"]);
+    }
+
+    #[test]
+    fn referenced_or_filters_the_embedded_table() {
+        let builder = table_builder()
+            .referenced_or("cities", "id.eq.1,id.eq.2")
+            .referenced_or("", "id.eq.3");
+        assert_eq!(query_values(&builder, "cities.or"), ["(id.eq.1,id.eq.2)"]);
+        assert_eq!(query_values(&builder, "or"), ["(id.eq.3)"]);
     }
 
     #[test]
