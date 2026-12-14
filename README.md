@@ -178,11 +178,8 @@ Check out the [API docs](https://docs.rs/postgrest) for more info!
 
 The crate builds for `wasm32-unknown-unknown`. There, reqwest sends requests
 with the JavaScript `fetch`, so no Tokio runtime is needed and the API is the
-same. CI runs the wasm tests in Node against PostgREST. In a browser, the
-server's CORS rules apply.
-
-On wasm32, `RequestError::is_connect()` is always `false`: `fetch` does not
-tell why a request failed.
+same, except that `RequestError::is_connect()` is always `false`. In a
+browser, the server's CORS rules apply.
 
 ## Minimum supported Rust version
 

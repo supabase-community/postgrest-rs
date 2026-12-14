@@ -158,6 +158,8 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The test runner must have the exact wasm-bindgen version of the lockfile.
       - name: Read wasm-bindgen version
@@ -173,9 +175,8 @@ jobs:
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
 
-      # Only tests/wasm.rs builds for wasm32: the other test files need Tokio.
       - name: Run clippy
-        run: cargo clippy --target wasm32-unknown-unknown --all-features --lib --test wasm -- -D warnings
+        run: cargo clippy --target wasm32-unknown-unknown --lib --tests --all-features -- -D warnings
 
       - name: Wait for PostgREST
         run: timeout 120 sh -c 'until curl -sf http://localhost:3000/users > /dev/null; do sleep 2; done'
@@ -183,4 +184,4 @@ jobs:
       # .cargo/config.toml sets the runner. Node has a global `fetch`, which
       # reqwest uses on wasm32.
       - name: Run tests in Node
-        run: cargo test --target wasm32-unknown-unknown --all-features --test wasm
+        run: cargo test --target wasm32-unknown-unknown --lib --tests --all-features

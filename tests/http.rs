@@ -1,6 +1,9 @@
 //! `Builder::into_http` sent with another HTTP client (ureq), with no Tokio
 //! runtime: the use case of a game engine or another executor (#58).
 
+// These tests use Tokio or a native HTTP client; tests/wasm.rs covers wasm32.
+#![cfg(not(target_arch = "wasm32"))]
+
 mod common;
 
 use common::{REST_URL, api_error};

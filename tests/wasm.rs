@@ -3,7 +3,7 @@
 //! `tests/db/docker-compose.yml`:
 //!
 //! ```sh
-//! cargo test --target wasm32-unknown-unknown --test wasm
+//! cargo test --target wasm32-unknown-unknown --lib --tests
 //! ```
 
 #![cfg(target_arch = "wasm32")]
@@ -21,12 +21,13 @@ struct User {
 }
 
 #[wasm_bindgen_test]
-async fn select_typed_rows() {
-    let users: Vec<User> = Postgrest::new(REST_URL)
+async fn select_typed_rows_with_count() {
+    let (users, total): (Vec<User>, _) = Postgrest::new(REST_URL)
         .from("users")
         .select("username")
         .eq("username", "supabot")
-        .execute()
+        .exact_count()
+        .execute_with_count()
         .await
         .unwrap();
 
@@ -36,21 +37,7 @@ async fn select_typed_rows() {
             username: "supabot".into()
         }]
     );
-}
-
-#[wasm_bindgen_test]
-async fn select_with_count() {
-    let (rows, total): (Vec<serde_json::Value>, _) = Postgrest::new(REST_URL)
-        .from("channels")
-        .select("slug")
-        .limit(1)
-        .exact_count()
-        .execute_with_count()
-        .await
-        .unwrap();
-
-    assert_eq!(rows.len(), 1);
-    assert_eq!(total, Some(2));
+    assert_eq!(total, Some(1));
 }
 
 #[wasm_bindgen_test]

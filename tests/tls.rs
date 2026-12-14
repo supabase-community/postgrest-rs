@@ -1,3 +1,6 @@
+// These tests use Tokio or a native HTTP client; tests/wasm.rs covers wasm32.
+#![cfg(not(target_arch = "wasm32"))]
+
 use postgrest::Postgrest;
 
 /// HTTPS endpoints (for example Supabase) must work. If reqwest has no TLS
