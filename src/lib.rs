@@ -109,6 +109,7 @@ use builder::Headers;
 pub use builder::{Builder, ExplainOptions, OrderOptions, PlanFormat, Returning};
 pub use decode::Decoder;
 pub use error::{ApiError, PostgrestError, RequestError};
+pub use filter::TextSearchOptions;
 /// The `http` version of [`Builder::into_http`] and [`Decoder`], to send
 /// requests with another HTTP client.
 ///

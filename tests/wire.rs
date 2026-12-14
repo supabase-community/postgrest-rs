@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use postgrest::{
     Builder, ExplainOptions, OrderOptions, PlanFormat, Postgrest, PostgrestError, Returning,
+    TextSearchOptions,
 };
 use reqwest::{Client, header::HeaderMap};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::any};
@@ -192,18 +193,30 @@ async fn filters_build_the_query() {
             .ilike("name", "jo%")
             .is("data", "null")
             .in_("name", ["a", "b,c", "d\"e"])
-            .cs("tags", "{a,b}")
-            .cd("tags", "{a}")
-            .sl("range", (1, 2))
-            .sr("range", (3, 4))
-            .nxl("range", (5, 6))
-            .nxr("range", (7, 8))
-            .adj("range", (9, 10))
-            .ov("range", "[1,5)")
-            .fts("text", "fat & cat", Some("english"))
-            .plfts("text", "fat cat", None)
-            .phfts("text", "fat cat", Some("english"))
-            .wfts("text", "fat or cat", None)
+            .contains("tags", "{a,b}")
+            .contained_by("tags", "{a}")
+            .range_lt("range", "[1,2)")
+            .range_gt("range", "(3,4]")
+            .range_gte("range", "[5,6]")
+            .range_lte("range", "(7,8)")
+            .range_adjacent("range", "[9,10)")
+            .overlaps("range", "[1,5)")
+            .text_search(
+                "text",
+                "fat & cat",
+                TextSearchOptions::default().config("english"),
+            )
+            .text_search("text", "fat cat", TextSearchOptions::default().plain())
+            .text_search(
+                "text",
+                "fat cat",
+                TextSearchOptions::default().phrase().config("english"),
+            )
+            .text_search(
+                "text",
+                "fat or cat",
+                TextSearchOptions::default().websearch(),
+            )
     })
     .await;
 
@@ -225,11 +238,11 @@ async fn filters_build_the_query() {
             ("name", r#"in.(a,"b,c","d\"e")"#),
             ("tags", "cs.{a,b}"),
             ("tags", "cd.{a}"),
-            ("range", "sl.(1,2)"),
-            ("range", "sr.(3,4)"),
-            ("range", "nxl.(5,6)"),
+            ("range", "sl.[1,2)"),
+            ("range", "sr.(3,4]"),
+            ("range", "nxl.[5,6]"),
             ("range", "nxr.(7,8)"),
-            ("range", "adj.(9,10)"),
+            ("range", "adj.[9,10)"),
             ("range", "ov.[1,5)"),
             ("text", "fts(english).fat & cat"),
             ("text", "plfts.fat cat"),

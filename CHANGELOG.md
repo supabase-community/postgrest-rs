@@ -96,6 +96,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | 1.x | 2.0 |
   | --- | --- |
   | `not("eq", "name", "x")` | `not("name", "eq", "x")` |
+- The array, range and full-text filters use the names of the Supabase
+  registry and the other SDKs, and the range filters take a range literal
+  with its bounds, such as `[1,10)`, instead of `(i64, i64)`, which always
+  sent `(a,b)`
+  ([#139](https://github.com/supabase-community/postgrest-rs/issues/139),
+  [#140](https://github.com/supabase-community/postgrest-rs/issues/140)).
+  `filter(column, "cs", value)` still takes the PostgREST operators.
+
+  | 1.x | 2.0 |
+  | --- | --- |
+  | `cs(col, v)`, `cd(col, v)`, `ov(col, v)` | `contains(col, v)`, `contained_by(col, v)`, `overlaps(col, v)` |
+  | `sl(col, (1, 2))`, `sr(..)` | `range_lt(col, "(1,2)")`, `range_gt(..)` |
+  | `nxl(..)`, `nxr(..)`, `adj(..)` | `range_gte(..)`, `range_lte(..)`, `range_adjacent(..)` |
+  | `fts(col, q, Some("english"))` | `text_search(col, q, TextSearchOptions::default().config("english"))` |
+  | `plfts(..)`, `phfts(..)`, `wfts(..)` | `text_search(..)` with `.plain()`, `.phrase()`, `.websearch()` |
 - Ordering takes `OrderOptions`
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)):
   `order("name", OrderOptions::default().descending().nulls_last())`
