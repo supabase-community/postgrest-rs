@@ -235,6 +235,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is still followed. A client from `with_client` keeps its own redirect policy, so set
   one that does not leave the origin, such as `Policy::none()`
   ([#134](https://github.com/supabase-community/postgrest-rs/issues/134)).
+- With PostgREST v10, a request sent after `head()` on the same client no
+  longer fails now and then with `IncompleteMessage`. PostgREST v10 closes the
+  connection after a `HEAD` response without a `Connection: close` header, so
+  the client now sends `Connection: close` with a `HEAD` request (not on
+  wasm32).
 
 ### Project
 

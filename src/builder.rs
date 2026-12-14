@@ -1466,6 +1466,16 @@ impl Builder {
         } else {
             self.method
         };
+        // PostgREST v10 closes the connection after a `HEAD` response without
+        // saying so, and the next request on that pooled connection fails.
+        // Browsers and Node manage their own connections.
+        #[cfg(not(target_arch = "wasm32"))]
+        if method == Method::HEAD {
+            self.headers
+                .map
+                .entry(reqwest::header::CONNECTION)
+                .or_insert(HeaderValue::from_static("close"));
+        }
         let request = self
             .client
             .request(method, self.url)

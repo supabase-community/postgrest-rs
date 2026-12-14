@@ -644,6 +644,64 @@ async fn head_sends_a_head_request() {
     assert_eq!(header(&request, "prefer"), Some("count=exact"));
 }
 
+/// PostgREST v10 closes the connection after a `HEAD` response without a
+/// `Connection: close` header, so a pooled connection could be reused after
+/// it was closed. The client asks to close it instead.
+#[tokio::test]
+async fn head_asks_to_close_the_connection() {
+    let request = sent(|client| client.from("users").exact_count().head()).await;
+    assert_eq!(header(&request, "connection"), Some("close"));
+    let request = sent(|client| client.from("users").exact_count()).await;
+    assert_eq!(header(&request, "connection"), None);
+}
+
+/// Like PostgREST v10: answers `HEAD` with no length and then ignores the
+/// connection, so a request sent on it again gets no response.
+#[tokio::test]
+async fn request_after_head_does_not_reuse_a_closed_connection() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut buf = vec![0; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                if buf[..n].starts_with(b"HEAD ") {
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Range: 0-0/1\r\n\r\n")
+                        .await;
+                    // Reads the next request on this connection, then closes
+                    // it without a response.
+                    let _ = socket.read(&mut buf).await;
+                } else if n > 0 {
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]")
+                        .await;
+                }
+            });
+        }
+    });
+
+    let client = Postgrest::new(url);
+    let ((), count) = client
+        .from("users")
+        .exact_count()
+        .head()
+        .execute_with_count()
+        .await
+        .expect("HEAD succeeds");
+    assert_eq!(count, Some(1));
+    let rows: Vec<serde_json::Value> = client
+        .from("users")
+        .execute()
+        .await
+        .expect("the next request uses a new connection");
+    assert!(rows.is_empty());
+}
+
 #[tokio::test]
 async fn head_leaves_a_write_as_it_is() {
     let request = sent(|client| client.from("users").head().delete()).await;
