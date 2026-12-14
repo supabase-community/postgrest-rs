@@ -15,13 +15,10 @@ use std::{
     },
 };
 
-use common::{REST_URL, RLS_TESTER_JWT, api_error};
+use common::{REST_URL, RLS_TESTER_JWT, api_error, header, server_responding};
 use postgrest::{Error, Postgrest};
 use serde_json::{Value, json};
-use wiremock::{
-    Mock, MockServer, Request, ResponseTemplate,
-    matchers::{any, header},
-};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers};
 
 /// A client whose callback returns `t1`, `t2`, … and counts its calls.
 fn counting_client(url: &str) -> (Postgrest, Arc<AtomicUsize>) {
@@ -37,12 +34,7 @@ fn counting_client(url: &str) -> (Postgrest, Arc<AtomicUsize>) {
 }
 
 async fn server_answering(status: u16) -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(any())
-        .respond_with(ResponseTemplate::new(status).set_body_string("[]"))
-        .mount(&server)
-        .await;
-    server
+    server_responding(ResponseTemplate::new(status).set_body_string("[]")).await
 }
 
 async fn received(server: &MockServer) -> Vec<Request> {
@@ -50,10 +42,7 @@ async fn received(server: &MockServer) -> Vec<Request> {
 }
 
 fn authorization(request: &Request) -> Option<&str> {
-    request
-        .headers
-        .get("authorization")
-        .map(|value| value.to_str().unwrap())
+    header(request, "authorization")
 }
 
 #[tokio::test]
@@ -132,11 +121,11 @@ async fn a_failing_callback_fails_the_request() {
 #[tokio::test]
 async fn a_401_renews_the_token_once() {
     let server = MockServer::start().await;
-    Mock::given(header("authorization", "Bearer t1"))
+    Mock::given(matchers::header("authorization", "Bearer t1"))
         .respond_with(ResponseTemplate::new(401))
         .mount(&server)
         .await;
-    Mock::given(header("authorization", "Bearer t2"))
+    Mock::given(matchers::header("authorization", "Bearer t2"))
         .respond_with(ResponseTemplate::new(201).set_body_string(r#"[{"id":1}]"#))
         .mount(&server)
         .await;

@@ -8,10 +8,10 @@ mod common;
 
 use std::time::Duration;
 
-use common::REST_URL;
+use common::{REST_URL, server_responding};
 use postgrest::{Error, Postgrest};
 use serde_json::{Value, json};
-use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+use wiremock::ResponseTemplate;
 
 #[track_caller]
 fn assert_timeout<T: std::fmt::Debug>(result: postgrest::Result<T>) {
@@ -23,15 +23,12 @@ fn assert_timeout<T: std::fmt::Debug>(result: postgrest::Result<T>) {
 
 #[tokio::test]
 async fn a_slow_response_times_out() {
-    let server = MockServer::start().await;
-    Mock::given(any())
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_string("[]")
-                .set_delay(Duration::from_secs(2)),
-        )
-        .mount(&server)
-        .await;
+    let server = server_responding(
+        ResponseTemplate::new(200)
+            .set_body_string("[]")
+            .set_delay(Duration::from_secs(2)),
+    )
+    .await;
 
     let client = Postgrest::new(server.uri()).timeout(Duration::from_millis(100));
 
