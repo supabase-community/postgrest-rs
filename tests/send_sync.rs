@@ -11,14 +11,23 @@ use postgrest::{
     ApiError, Builder, Decoder, Error, ExplainOptions, OrderOptions, PlanFormat, Postgrest,
     RequestError, Response, Returning, TextSearchOptions,
 };
-use serde_json::Value;
+use serde::Deserialize;
+
+/// A row type of the application, for the generic futures.
+#[derive(Deserialize)]
+#[allow(dead_code)]
+struct Row {
+    id: i64,
+}
 
 fn send_sync<T: Send + Sync>() {}
 
-/// Checks that the future `call` returns is `Send`, with no value to call it.
+/// Checks that the future `call` returns can go to `tokio::spawn`, with no
+/// value to call it.
 fn send_future<T, F>(_call: impl FnOnce(T) -> F)
 where
-    F: Future + Send,
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
 {
 }
 
@@ -40,8 +49,8 @@ fn public_types_are_send_and_sync() {
 
 #[test]
 fn builder_futures_are_send() {
-    send_future(|b: Builder| b.execute::<Value>());
-    send_future(|b: Builder| b.execute_with_count::<Value>());
+    send_future(|b: Builder| b.execute::<Vec<Row>>());
+    send_future(|b: Builder| b.execute_with_count::<Vec<Row>>());
     send_future(|b: Builder| b.execute_raw());
     send_future(|b: Builder| b.send());
 }
@@ -50,5 +59,5 @@ fn builder_futures_are_send() {
 fn response_futures_are_send() {
     send_future(|r: Response| r.text());
     send_future(|r: Response| r.bytes());
-    send_future(|r: Response| r.json::<Value>());
+    send_future(|r: Response| r.json::<Vec<Row>>());
 }
