@@ -39,3 +39,13 @@ pub async fn postgrest_major() -> u32 {
         .and_then(|major| major.parse().ok())
         .expect("a numeric major version")
 }
+
+/// Deletes the users whose name starts with `prefix`, left by an earlier run.
+pub async fn delete_users(prefix: &str) -> postgrest::Result<()> {
+    postgrest::Postgrest::new(REST_URL)
+        .from("users")
+        .like("username", format!("{prefix}%"))
+        .delete()
+        .execute::<()>()
+        .await
+}

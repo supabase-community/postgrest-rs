@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{REST_URL, postgrest_major};
+use common::{REST_URL, delete_users, postgrest_major};
 use postgrest::{Postgrest, Returning};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,16 +15,6 @@ use serde_json::{Value, json};
 struct User {
     username: String,
     status: Option<String>,
-}
-
-/// Deletes the users whose name starts with `prefix`, left by an earlier run.
-async fn delete_users(prefix: &str) -> postgrest::Result<()> {
-    Postgrest::new(REST_URL)
-        .from("users")
-        .like("username", format!("{prefix}%"))
-        .delete()
-        .execute::<()>()
-        .await
 }
 
 #[tokio::test]

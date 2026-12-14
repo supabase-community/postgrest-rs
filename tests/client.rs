@@ -8,7 +8,7 @@ use std::error::Error;
 
 mod common;
 
-use common::REST_URL;
+use common::{REST_URL, delete_users};
 
 #[tokio::test]
 async fn basic_data() -> Result<(), Box<dyn Error>> {
@@ -157,12 +157,7 @@ async fn upsert_existing() -> Result<(), Box<dyn Error>> {
 async fn upsert_nonexisting() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let username = "client-upsert-new";
-    client
-        .from("users")
-        .eq("username", username)
-        .delete()
-        .execute::<()>()
-        .await?;
+    delete_users(username).await?;
     let resp = client
         .from("users")
         .upsert(&json!({"username": username, "status": "OFFLINE"}))
