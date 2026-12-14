@@ -86,9 +86,8 @@
 //! - `native-tls`: TLS with the platform's library (OpenSSL,
 //!   Security.framework or SChannel).
 //!
-//! Without either, only `http` URLs work. Other reqwest features, such as
-//! `http2` or `charset`, can be turned on in your own `Cargo.toml`: Cargo
-//! adds them to the reqwest that this crate uses.
+//! Without either, only `http` URLs work. For other reqwest features, see the
+//! [README][readme].
 //!
 //! Check out the [README][readme] for more info.
 //!

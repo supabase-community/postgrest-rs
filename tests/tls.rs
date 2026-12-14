@@ -17,31 +17,16 @@ const HTTPS_URL: &str = "https://127.0.0.1:1";
 /// reqwest's error for an `https` URL when it has no TLS backend.
 const NO_TLS: &str = "scheme is not http";
 
-#[cfg(any(feature = "rustls", feature = "native-tls"))]
 #[tokio::test]
-async fn https_endpoint_uses_tls_backend() {
+async fn https_needs_a_tls_feature() {
     let err = Postgrest::new(HTTPS_URL)
         .from("users")
         .select("*")
         .send()
         .await
         .expect_err("request to a closed port must fail");
-    assert!(
-        !format!("{err:?}").contains(NO_TLS),
-        "reqwest has no TLS backend: {err:?}"
-    );
-}
-
-#[cfg(not(any(feature = "rustls", feature = "native-tls")))]
-#[tokio::test]
-async fn https_without_a_tls_feature_is_an_error() {
-    let err = Postgrest::new(HTTPS_URL)
-        .from("users")
-        .select("*")
-        .send()
-        .await
-        .expect_err("an https request without TLS must fail");
-    assert!(format!("{err:?}").contains(NO_TLS), "{err:?}");
+    let has_tls = cfg!(any(feature = "rustls", feature = "native-tls"));
+    assert_eq!(!format!("{err:?}").contains(NO_TLS), has_tls, "{err:?}");
 }
 
 /// Every feature set reaches the PostgREST of `tests/db` over `http`.

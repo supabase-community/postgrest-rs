@@ -187,8 +187,9 @@ Without either, only `http` URLs work. To use `native-tls` only:
 postgrest = { version = "2.0", default-features = false, features = ["native-tls"] }
 ```
 
-Other reqwest features, such as `http2` or `charset`, can be turned on in your
-own `Cargo.toml`. Cargo adds them to the reqwest that this crate uses:
+Other reqwest features, such as `http2`, `charset`, `native-tls-vendored` or
+`rustls-no-provider`, can be turned on in your own `Cargo.toml`. Cargo adds
+them to the reqwest that this crate uses:
 
 ```toml
 reqwest = { version = "0.13", default-features = false, features = ["http2"] }
