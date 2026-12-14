@@ -283,19 +283,15 @@ impl Postgrest {
     }
 
     /// Returns this client set to send `token`, an access token (a JWT),
-    /// with each request, in `Authorization: Bearer <token>`. The requests
-    /// then run as the token's user, under its Row Level Security policies:
-    /// a client scoped to one user, as the [access_token spec] defines it.
+    /// with each request, in `Authorization: Bearer <token>`: a client
+    /// scoped to one user, as the [access_token spec] defines it.
     ///
-    /// - It replaces an `Authorization` header of the client, such as the
-    ///   anon key. Other headers, such as `apikey`, stay.
-    /// - It replaces the callback of an earlier
-    ///   [`Postgrest::access_token`], and a later one replaces it.
-    /// - [`Builder::auth`] sets the token of one request.
-    ///
-    /// The token is not renewed. For a token that expires, use
-    /// [`Postgrest::access_token`]. A clone made before, and the builders
-    /// that already exist, keep their token.
+    /// It replaces an `Authorization` header of the client, such as the
+    /// anon key. Other headers, such as `apikey`, stay. The later of `auth`
+    /// and [`Postgrest::access_token`] applies, and [`Builder::auth`] on one
+    /// request takes precedence. The token is not renewed: for a token that
+    /// expires, use [`Postgrest::access_token`]. A clone made before, and
+    /// the builders that already exist, keep their token.
     ///
     /// If `token` is not a valid header value, requests from this client
     /// return an error from [`Builder::execute`].
@@ -317,8 +313,7 @@ impl Postgrest {
         T: AsRef<str>,
     {
         self.access_token = None;
-        self.headers
-            .insert_secret("Authorization", &format!("Bearer {}", token.as_ref()));
+        self.headers.insert_bearer(token.as_ref());
         self
     }
 
@@ -342,8 +337,6 @@ impl Postgrest {
     ///   result at once.
     /// - [`Builder::auth`] sets the token of one request: the callback is
     ///   not called for it.
-    /// - It replaces the token of an earlier [`Postgrest::auth`], and a
-    ///   later one replaces it.
     /// - [`Builder::build`] and [`Builder::into_http`] cannot call an async
     ///   callback: they return [`Error::AccessToken`] for a request without
     ///   [`Builder::auth`].

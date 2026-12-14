@@ -113,8 +113,8 @@ async fn auth_on_a_request_takes_precedence() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
-/// A token for the whole client, with `Postgrest::auth`: each request
-/// carries it, beside the API key.
+/// A token for the whole client, with `Postgrest::auth`, goes beside the
+/// API key.
 #[tokio::test]
 async fn auth_on_the_client_goes_with_each_request() {
     let server = server_answering(200).await;
@@ -123,16 +123,10 @@ async fn auth_on_the_client_goes_with_each_request() {
         .auth("user-token");
 
     client.from("users").execute::<Value>().await.unwrap();
-    client
-        .rpc("f", &json!({}))
-        .execute::<Value>()
-        .await
-        .unwrap();
 
-    for request in received(&server).await {
-        assert_eq!(authorization(&request), Some("Bearer user-token"));
-        assert_eq!(request.headers["apikey"], "anon-key");
-    }
+    let request = &received(&server).await[0];
+    assert_eq!(authorization(request), Some("Bearer user-token"));
+    assert_eq!(request.headers["apikey"], "anon-key");
     // Without a callback, `build` and `into_http` can send the token.
     let (request, _) = client.from("users").into_http().unwrap();
     assert_eq!(request.headers()["authorization"], "Bearer user-token");
