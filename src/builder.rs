@@ -719,7 +719,23 @@ impl Builder {
     /// If `high` is below `low`, this sends `limit=0` and PostgREST rejects
     /// the request (`416`, `PGRST103`).
     ///
-    /// # Example
+    /// # A range past the end
+    ///
+    /// A range that starts after the last row returns no rows. But with
+    /// [`Builder::exact_count`], PostgREST knows the last row and rejects
+    /// the range instead: [`Builder::execute`] returns [`Error::Api`] with
+    /// status `416`, and the code [`codes::RANGE_NOT_SATISFIABLE`]
+    /// (`PGRST103`) when the response has a body. A [`Builder::head`]
+    /// response has none, so check the status. For pagination with an exact
+    /// count, read that error as an empty page, as in the second example.
+    ///
+    /// [`Builder::planned_count`] and [`Builder::estimated_count`] compare
+    /// the range with an estimate of the total, so their `416` can come
+    /// before the real end, and does not mean that no rows are left.
+    ///
+    /// [`codes::RANGE_NOT_SATISFIABLE`]: crate::codes::RANGE_NOT_SATISFIABLE
+    ///
+    /// # Examples
     ///
     /// This retrieves the 2nd to 5th entries in the result:
     /// ```
@@ -730,6 +746,30 @@ impl Builder {
     ///     .from("users")
     ///     .select("*")
     ///     .range(1, 4);
+    /// ```
+    ///
+    /// This retrieves page `page` of 10 rows, and the total:
+    /// ```
+    /// use postgrest::{Postgrest, http::StatusCode};
+    ///
+    /// # async fn run(page: u64) -> postgrest::Result<()> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let result = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .range(page * 10, page * 10 + 9)
+    ///     .exact_count()
+    ///     .execute_with_count::<Vec<serde_json::Value>>()
+    ///     .await;
+    /// let past_the_end = |error: &postgrest::Error| {
+    ///     error.api().map(|e| e.status) == Some(StatusCode::RANGE_NOT_SATISFIABLE)
+    /// };
+    /// let (rows, total) = match result {
+    ///     Err(error) if past_the_end(&error) => (Vec::new(), None),
+    ///     result => result?,
+    /// };
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn range(mut self, low: u64, high: u64) -> Self {
         self.set_range(None, low, high);
@@ -1680,6 +1720,10 @@ impl Builder {
     ///
     /// The total is `None` without a count, and for a
     /// [`Builder::maybe_single`] write that matched no row.
+    ///
+    /// With a [`Builder::range`] past the end, an exact count makes
+    /// PostgREST reject the request (`416`, `PGRST103`) instead of returning
+    /// no rows: see "A range past the end" on [`Builder::range`].
     ///
     /// # Example
     ///

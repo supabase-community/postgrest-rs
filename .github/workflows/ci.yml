@@ -158,6 +158,13 @@ jobs:
       - name: Run tests
         run: cargo test
 
+      # Apps that need exact `numeric` values turn on serde_json's
+      # arbitrary_precision (for example through rust_decimal); the README
+      # says the crate works with it.
+      - name: Run tests with serde_json arbitrary_precision
+        if: matrix.postgrest == 'v14.18'
+        run: cargo test --features serde_json/arbitrary_precision
+
       # Each TLS feature set on its own, once; the PostgREST version does not
       # matter here.
       - name: Run TLS tests with each feature set
