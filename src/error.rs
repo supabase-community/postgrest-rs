@@ -145,13 +145,15 @@ impl RequestError {
     }
 
     /// Whether the connection to the server failed. Always `false` on
-    /// `wasm32`, where `fetch` does not tell why a request failed.
+    /// `wasm32-unknown-unknown`, where reqwest uses `fetch`, which does not
+    /// tell why a request failed.
     pub fn is_connect(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
+        // The targets where reqwest uses `fetch` and has no `is_connect`.
+        #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
         {
             self.0.is_connect()
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
         {
             false
         }

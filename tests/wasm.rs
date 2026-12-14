@@ -53,13 +53,21 @@ async fn insert_typed_body() {
         message: String,
     }
 
-    let inserted: Vec<Message> = Postgrest::new(REST_URL)
+    let client = Postgrest::new(REST_URL);
+    let inserted: Vec<Message> = client
         .from("messages")
         .insert(&NewMessage {
             message: "sent from wasm",
             channel_id: 1,
             username: "kiwicopple",
         })
+        .execute()
+        .await
+        .unwrap();
+    let _: Vec<Message> = client
+        .from("messages")
+        .eq("message", "sent from wasm")
+        .delete()
         .execute()
         .await
         .unwrap();
@@ -82,7 +90,8 @@ async fn api_error_keeps_postgrest_fields() {
 
 #[wasm_bindgen_test]
 async fn unreachable_server_is_a_request_error() {
-    let result = Postgrest::new("http://localhost:1")
+    // Port 1 is on fetch's list of bad ports, which fails before connecting.
+    let result = Postgrest::new("http://localhost:59999")
         .from("users")
         .execute::<serde_json::Value>()
         .await;

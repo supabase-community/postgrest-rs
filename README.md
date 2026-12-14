@@ -177,9 +177,10 @@ Check out the [API docs](https://docs.rs/postgrest) for more info!
 ## WebAssembly
 
 The crate builds for `wasm32-unknown-unknown`. There, reqwest sends requests
-with the JavaScript `fetch`, so no Tokio runtime is needed and the API is the
-same, except that `RequestError::is_connect()` is always `false`. In a
-browser, the server's CORS rules apply.
+with the JavaScript `fetch`, so no Tokio runtime is needed and this crate's
+API is the same, except that `RequestError::is_connect()` is always `false`.
+reqwest's own client has fewer options there: no timeout, proxy or TLS
+settings on its `ClientBuilder`. In a browser, the server's CORS rules apply.
 
 ## Minimum supported Rust version
 
