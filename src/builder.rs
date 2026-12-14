@@ -2095,7 +2095,7 @@ mod tests {
     }
 
     #[test]
-    fn regex_is_distinct_and_their_operators() {
+    fn regex_and_is_distinct_send_their_operators() {
         let builder = table_builder()
             .regex("a", "^x.*$")
             .regex_icase("b", "^X")

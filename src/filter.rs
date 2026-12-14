@@ -284,7 +284,8 @@ impl Builder {
 
     /// Keeps the rows of the referenced (embedded) `table` that satisfy at
     /// least one of the filters, like [`Builder::or`] for the main table. The
-    /// main rows stay, with fewer embedded rows.
+    /// main rows stay, with fewer embedded rows. An empty `table` means the
+    /// main table, as `or` does.
     ///
     /// # Example
     ///
@@ -531,8 +532,9 @@ impl Builder {
 
     /// Finds the rows whose value in `column` matches every pattern of
     /// `patterns` (case sensitive), as [`like`](Builder::like) does for one.
-    /// Patterns with a reserved character, such as `,`, go in quotes.
-    /// Needs PostgREST 11.
+    /// Patterns with a reserved character, such as `,`, go in quotes. With no
+    /// patterns, as in SQL, `like_all` keeps every row and
+    /// [`like_any`](Builder::like_any) none. Needs PostgREST 11.
     ///
     /// # Example
     ///
@@ -629,9 +631,10 @@ impl Builder {
         self.filter(column, "imatch", pattern)
     }
 
-    /// Finds the rows whose value in `column` IS DISTINCT FROM `value`: not
-    /// equal, where `null` counts as a value, so a `null` in `column` is
-    /// kept for a `value` that is not `null`. Needs PostgREST 11.
+    /// Finds the rows whose value in `column` IS DISTINCT FROM `value`: like
+    /// [`neq`](Builder::neq), but a row with `null` in `column` is kept too.
+    /// `value` is sent as text, so it cannot be SQL `null`: use
+    /// [`not("col", "is", "null")`](Builder::not) for that. Needs PostgREST 11.
     ///
     /// # Example
     ///

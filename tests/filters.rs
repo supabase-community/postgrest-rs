@@ -9,6 +9,7 @@ mod common;
 use common::{REST_URL, postgrest_major};
 use postgrest::{Builder, OrderOptions, Postgrest, TextSearchOptions};
 use serde::Deserialize;
+use serde_json::json;
 
 #[derive(Deserialize)]
 struct User {
@@ -162,15 +163,48 @@ async fn pattern_quantifiers_match_any_or_all_patterns() {
     );
 }
 
+/// Unlike `neq`, `is_distinct` keeps a row whose value is `null`.
 #[tokio::test]
-async fn is_distinct_keeps_the_rows_with_another_value() {
+async fn is_distinct_keeps_null_and_other_values() -> postgrest::Result<()> {
     if postgrest_major().await < 11 {
-        return;
+        return Ok(());
     }
-    assert_eq!(
-        usernames(|b| b.is_distinct("status", "ONLINE")).await,
-        ["kiwicopple"]
-    );
+    let client = Postgrest::new(REST_URL);
+    let prefix = "is-distinct-";
+    client
+        .from("users")
+        .like("username", format!("{prefix}%"))
+        .delete()
+        .execute::<()>()
+        .await?;
+    client
+        .from("users")
+        .insert(&json!([
+            {"username": "is-distinct-null", "status": null},
+            {"username": "is-distinct-offline", "status": "OFFLINE"},
+            {"username": "is-distinct-online", "status": "ONLINE"},
+        ]))
+        .execute::<()>()
+        .await?;
+
+    let rows: Vec<User> = client
+        .from("users")
+        .select("username")
+        .like("username", format!("{prefix}%"))
+        .is_distinct("status", "ONLINE")
+        .order("username", OrderOptions::default())
+        .execute()
+        .await?;
+    client
+        .from("users")
+        .like("username", format!("{prefix}%"))
+        .delete()
+        .execute::<()>()
+        .await?;
+
+    let names: Vec<_> = rows.iter().map(|user| user.username.as_str()).collect();
+    assert_eq!(names, ["is-distinct-null", "is-distinct-offline"]);
+    Ok(())
 }
 
 /// `referenced_or` filters the embedded rows, not the main rows.
