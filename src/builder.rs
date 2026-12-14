@@ -444,6 +444,8 @@ impl Builder {
     /// ([`Postgrest::rpc`](crate::Postgrest::rpc)), it only picks the columns
     /// of the result.
     ///
+    /// A later call replaces an earlier one.
+    ///
     /// # Note
     ///
     /// `columns` is whitespace-sensitive, so you need to omit them unless your
@@ -531,7 +533,7 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.queries.push(("select".to_string(), columns.into()));
+        self.set_query("select", columns.into());
         self
     }
 
@@ -1204,6 +1206,7 @@ impl Builder {
     }
 
     /// Resolve upsert conflicts on unique columns other than the primary key.
+    /// A later call replaces an earlier one.
     ///
     /// # Note
     ///
@@ -1230,8 +1233,7 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.queries
-            .push(("on_conflict".to_string(), columns.into()));
+        self.set_query("on_conflict", columns.into());
         self
     }
 

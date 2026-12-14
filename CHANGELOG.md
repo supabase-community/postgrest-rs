@@ -200,6 +200,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Chained `order()` calls build one `order`
   parameter instead of duplicates
   ([#73](https://github.com/supabase-community/postgrest-rs/issues/73)).
+- A later `select()` or `on_conflict()` replaces the earlier one. Before,
+  both were sent, and PostgREST used the first
+  ([#147](https://github.com/supabase-community/postgrest-rs/issues/147)).
 - The `Prefer` header parts (`return`, `resolution`, `count`) no longer
   overwrite each other
   ([#74](https://github.com/supabase-community/postgrest-rs/issues/74)).

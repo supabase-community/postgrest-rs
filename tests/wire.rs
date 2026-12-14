@@ -292,6 +292,34 @@ async fn upsert_merges_duplicates_on_conflict() {
 }
 
 #[tokio::test]
+async fn a_later_on_conflict_replaces_the_earlier_one() {
+    let request = sent(|client| {
+        client
+            .from("users")
+            .on_conflict("id")
+            .upsert_raw(r#"{"id":1}"#)
+            .on_conflict("name")
+    })
+    .await;
+
+    assert_query(&request, &[("on_conflict", "name")]);
+}
+
+#[tokio::test]
+async fn a_later_select_replaces_the_earlier_one() {
+    let request = sent(|client| {
+        client
+            .from("users")
+            .select("id")
+            .eq("id", "1")
+            .select("name")
+    })
+    .await;
+
+    assert_query(&request, &[("select", "name"), ("id", "eq.1")]);
+}
+
+#[tokio::test]
 async fn update_patches_the_body() {
     let request = sent(|client| client.from("users").eq("id", "1").update_raw(r#"{"a":2}"#)).await;
 
