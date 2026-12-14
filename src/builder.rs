@@ -960,7 +960,12 @@ impl Builder {
     /// Runs the request and rolls it back (`Prefer: tx=rollback`): the
     /// response is what the request would return, with the database's
     /// constraints, triggers and row level security applied, but nothing is
-    /// saved. Only this request is rolled back.
+    /// saved.
+    ///
+    /// Only this request is rolled back. The requests sent before it, for
+    /// example an upsert of the rows it refers to, are saved. To try several
+    /// changes and save none of them, make them in one request, such as one
+    /// [`Postgrest::rpc`](crate::Postgrest::rpc) call with `dry_run()`.
     ///
     /// The server must allow it with `db-tx-end = commit-allow-override`
     /// (or `rollback-allow-override`). PostgREST's default, `commit`, ignores
