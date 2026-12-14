@@ -438,7 +438,7 @@ impl Builder {
         self
     }
 
-    /// Performs horizontal filtering with SELECT.
+    /// Picks the columns to return (vertical filtering), with `select`.
     ///
     /// On an insert, upsert, update or delete, `select` also asks PostgREST
     /// for the written rows, with these columns
@@ -446,6 +446,8 @@ impl Builder {
     /// rows: read its result with `execute::<()>()`. On a function call
     /// ([`Postgrest::rpc`](crate::Postgrest::rpc)), it only picks the columns
     /// of the result.
+    ///
+    /// A later call replaces an earlier one.
     ///
     /// # Note
     ///
@@ -534,7 +536,7 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.queries.push(("select".to_string(), columns.into()));
+        self.set_query("select", columns.into());
         self
     }
 
@@ -611,8 +613,7 @@ impl Builder {
     }
 
     /// Sets the `key` query param, replacing any earlier value.
-    fn set_query(&mut self, key: &str, value: impl ToString) {
-        let value = value.to_string();
+    fn set_query(&mut self, key: &str, value: String) {
         match self.query_mut(key) {
             Some(existing) => *existing = value,
             None => self.queries.push((key.to_owned(), value)),
@@ -634,7 +635,7 @@ impl Builder {
     ///     .limit(20);
     /// ```
     pub fn limit(mut self, count: usize) -> Self {
-        self.set_query("limit", count);
+        self.set_query("limit", count.to_string());
         self
     }
 
@@ -656,7 +657,7 @@ impl Builder {
     where
         T: AsRef<str>,
     {
-        self.set_query(&param_key(Some(table.as_ref()), "limit"), count);
+        self.set_query(&param_key(Some(table.as_ref()), "limit"), count.to_string());
         self
     }
 
@@ -714,8 +715,8 @@ impl Builder {
         } else {
             (high - low).saturating_add(1)
         };
-        self.set_query(&param_key(table, "offset"), low);
-        self.set_query(&param_key(table, "limit"), count);
+        self.set_query(&param_key(table, "offset"), low.to_string());
+        self.set_query(&param_key(table, "limit"), count.to_string());
     }
 
     /// Sends a read as a `HEAD` request: the response has the headers of
@@ -1208,6 +1209,8 @@ impl Builder {
 
     /// Resolve upsert conflicts on unique columns other than the primary key.
     ///
+    /// A later call replaces an earlier one.
+    ///
     /// # Note
     ///
     /// This informs PostgREST to resolve upsert conflicts through an
@@ -1233,8 +1236,7 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.queries
-            .push(("on_conflict".to_string(), columns.into()));
+        self.set_query("on_conflict", columns.into());
         self
     }
 
@@ -1321,7 +1323,7 @@ impl Builder {
             .and_then(|b| b.as_ref().ok())
             .and_then(|b| columns_of(b))
         {
-            self.set_query("columns", &columns);
+            self.set_query("columns", columns);
         }
         self
     }

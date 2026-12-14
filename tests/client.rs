@@ -619,3 +619,34 @@ async fn rpc_head_that_falls_back_to_post_returns_only_the_count() -> Result<(),
     assert_eq!(total, online);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_later_select_replaces_the_earlier_one() -> Result<(), Box<dyn Error>> {
+    let rows: Vec<Value> = Postgrest::new(REST_URL)
+        .from("users")
+        .select("username,status")
+        .eq("username", "supabot")
+        .select("username")
+        .execute()
+        .await?;
+
+    assert_eq!(rows, [json!({"username": "supabot"})]);
+    Ok(())
+}
+
+/// `status` has no unique constraint, so PostgREST rejects an upsert on it.
+/// The upsert sets only the key, so the row does not change.
+#[tokio::test]
+async fn a_later_on_conflict_replaces_the_earlier_one() -> Result<(), Box<dyn Error>> {
+    let rows: Vec<Value> = Postgrest::new(REST_URL)
+        .from("users")
+        .upsert(&json!({"username": "supabot"}))
+        .on_conflict("status")
+        .on_conflict("username")
+        .select("username")
+        .execute()
+        .await?;
+
+    assert_eq!(rows, [json!({"username": "supabot"})]);
+    Ok(())
+}
