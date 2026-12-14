@@ -858,9 +858,15 @@ impl Builder {
     /// More than one row is still [`PostgrestError::Api`] (`406`,
     /// `PGRST116`).
     ///
-    /// A read asks for the usual JSON array, with `limit=2` unless you set a
-    /// limit, and counts its rows; [`Builder::execute_raw`] and
-    /// [`Builder::send`] return that array.
+    /// A read, and any function call, keeps the usual `Accept`, sends
+    /// `limit=2` unless you set a limit, and counts its rows from the
+    /// `Content-Range` header, as the maybe_single_row spec says. A function
+    /// that returns one array is one row: that array, except that an array
+    /// of one element reads as the element, since it cannot be told apart
+    /// from a set of one row. A `HEAD` request with more than one row is the
+    /// error too. A function call is counted on the client, so a change it
+    /// makes is not rolled back. [`Builder::execute_raw`] and
+    /// [`Builder::send`] return the response as it is.
     /// An insert, update or delete asks PostgREST for one object, as
     /// [`Builder::single`] does, so PostgREST rolls back a change to more
     /// than one row. Add [`Builder::select`] to get the row: without it, the
@@ -1433,15 +1439,19 @@ impl Builder {
         {
             self.headers.map.insert("Prefer", prefer);
         }
-        if is_read && self.maybe_single && self.query_mut("limit").is_none() {
-            // Two rows are enough to tell that there is more than one.
+        if self.maybe_single
+            && self.counts_rows_for_maybe_single()
+            && self.query_mut("limit").is_none()
+        {
+            // Two rows are enough to tell that there is more than one. A
+            // function that returns one value answers `0-0/*` anyway.
             self.queries.push(("limit".to_owned(), "2".to_owned()));
         }
         if !is_read {
             self.headers
                 .map
                 .insert("Content-Type", HeaderValue::from_static("application/json"));
-            if self.maybe_single {
+            if self.maybe_single && !self.counts_rows_for_maybe_single() {
                 // Lets PostgREST roll back a change to more than one row.
                 self.headers
                     .map
@@ -1617,7 +1627,7 @@ impl Builder {
 
     /// How to read the response to this request.
     fn decoder(&self) -> Decoder {
-        let decoder = Decoder::new(self.maybe_single, self.is_read());
+        let decoder = Decoder::new(self.maybe_single, self.counts_rows_for_maybe_single());
         // A function call with `head()` may have fallen back to a `POST`,
         // which returns its rows: they are not read.
         if self.head && self.rpc {
@@ -1625,6 +1635,13 @@ impl Builder {
         } else {
             decoder
         }
+    }
+
+    /// Whether `maybe_single` counts the rows on the client, as the
+    /// maybe_single_row spec says for a read and for any function call. For
+    /// a table write, PostgREST counts them and rolls back more than one.
+    fn counts_rows_for_maybe_single(&self) -> bool {
+        self.is_read() || self.rpc
     }
 
     /// Sends the PostgREST request and returns the response as it is: a
@@ -2123,6 +2140,9 @@ mod tests {
         );
         assert_eq!(decoder(table_builder()), expected(false, true));
         assert_eq!(decoder(table_builder().delete()), expected(false, false));
+        // A function call is counted on the client, also as a `POST`.
+        let call = crate::Postgrest::new(BASE_URL).rpc_raw("f", "{}");
+        assert_eq!(decoder(call.maybe_single()), expected(true, true));
     }
 
     #[test]

@@ -6,6 +6,7 @@ mod common;
 use common::{REST_URL, api_error};
 use postgrest::{Postgrest, PostgrestError};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 #[derive(Debug, Deserialize, PartialEq)]
 struct User {
@@ -229,5 +230,69 @@ async fn maybe_single_delete_of_many_rows_rolls_back() -> Result<(), Box<dyn std
     assert_eq!(left.len(), 2);
 
     clean_up().execute::<()>().await?;
+    Ok(())
+}
+
+/// `status_list()` returns one `user_status[]`: one row, whose JSON is an
+/// array. The row count comes from `Content-Range`, not from the body.
+#[tokio::test]
+async fn maybe_single_on_a_function_that_returns_one_array_is_that_array()
+-> Result<(), PostgrestError> {
+    let client = Postgrest::new(REST_URL);
+    let expected = Some(vec!["ONLINE".to_owned(), "OFFLINE".to_owned()]);
+
+    let via_get: Option<Vec<String>> = client
+        .rpc("status_list", &json!({}))
+        .get()
+        .maybe_single()
+        .execute()
+        .await?;
+    let via_post: Option<Vec<String>> = client
+        .rpc("status_list", &json!({}))
+        .maybe_single()
+        .execute()
+        .await?;
+
+    assert_eq!(via_get, expected);
+    assert_eq!(via_post, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn maybe_single_on_a_function_with_many_rows_is_an_error() {
+    let result = Postgrest::new(REST_URL)
+        .rpc(
+            "users_with_status",
+            &json!({"statuses": ["ONLINE", "OFFLINE"]}),
+        )
+        .maybe_single()
+        .execute::<Option<Value>>()
+        .await;
+
+    let error = api_error(result);
+    assert_eq!(
+        (error.status, error.code.as_deref()),
+        (406, Some("PGRST116"))
+    );
+}
+
+/// A `HEAD` response has no body: `Content-Range` tells the row count.
+#[tokio::test]
+async fn maybe_single_head_counts_the_rows_from_the_headers() -> Result<(), PostgrestError> {
+    let one: Option<Value> = user_named("supabot").head().execute().await?;
+    assert_eq!(one, None);
+
+    let many = Postgrest::new(REST_URL)
+        .from("users")
+        .select("username")
+        .maybe_single()
+        .head()
+        .execute::<Option<Value>>()
+        .await;
+    let error = api_error(many);
+    assert_eq!(
+        (error.status, error.code.as_deref()),
+        (406, Some("PGRST116"))
+    );
     Ok(())
 }
