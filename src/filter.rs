@@ -1,4 +1,70 @@
+use std::borrow::Cow;
+
 use crate::Builder;
+
+/// Options for [`Builder::text_search`]: the function that parses the query,
+/// and the text search configuration.
+///
+/// The default parses the query with `to_tsquery` and uses the default
+/// configuration of the database.
+///
+/// ```
+/// use postgrest::TextSearchOptions;
+///
+/// let options = TextSearchOptions::default().websearch().config("english");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TextSearchOptions {
+    /// The PostgREST operator of the parser, such as `wfts`.
+    operator: &'static str,
+    config: Option<String>,
+}
+
+impl Default for TextSearchOptions {
+    fn default() -> Self {
+        TextSearchOptions {
+            operator: "fts",
+            config: None,
+        }
+    }
+}
+
+impl TextSearchOptions {
+    /// Parses the query with `plainto_tsquery`: the words must all match.
+    pub fn plain(mut self) -> Self {
+        self.operator = "plfts";
+        self
+    }
+
+    /// Parses the query with `phraseto_tsquery`: the words must match in
+    /// order.
+    pub fn phrase(mut self) -> Self {
+        self.operator = "phfts";
+        self
+    }
+
+    /// Parses the query with `websearch_to_tsquery`, as a web search engine
+    /// does: `"quoted phrases"`, `or` and `-word`.
+    pub fn websearch(mut self) -> Self {
+        self.operator = "wfts";
+        self
+    }
+
+    /// The text search configuration, such as `english`.
+    pub fn config(mut self, config: impl Into<String>) -> Self {
+        self.config = Some(config.into());
+        self
+    }
+
+    /// The PostgREST operator, with the configuration: `wfts(english)`.
+    fn filter_operator(&self) -> Cow<'static, str> {
+        match &self.config {
+            Some(config) => format!("{}({config})", self.operator).into(),
+            None => self.operator.into(),
+        }
+    }
+}
 
 /// Appends one value of a PostgREST list, such as `in.(a,b)`, to `out`. A
 /// value with a reserved character, or an empty value, goes in double
@@ -481,330 +547,146 @@ impl Builder {
         self
     }
 
-    /// Finds all rows whose json, array, or range value on the stated `column`
-    /// contains the values specified in `filter`.
+    /// Finds the rows whose array, range or `jsonb` value in `column`
+    /// contains every element of `value` (`cs`): for example `{a,b}`,
+    /// `[1,5)` or `{"a":1}`.
     ///
     /// # Example
     ///
     /// ```
     /// use postgrest::Postgrest;
     ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("users")
-    ///     .cs("age_range", "(10,20)")
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client.from("users").contains("age_range", "[26,27)");
     /// ```
-    pub fn cs<T, U>(self, column: T, filter: U) -> Self
+    pub fn contains<T, U>(self, column: T, value: U) -> Self
     where
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "cs", filter)
+        self.filter(column, "cs", value)
     }
 
-    /// Finds all rows whose json, array, or range value on the stated `column`
-    /// is contained by the specified `filter`.
+    /// Finds the rows where every element of the array, range or `jsonb`
+    /// value in `column` is in `value` (`cd`): the column value is a subset
+    /// of `value`.
     ///
     /// # Example
     ///
     /// ```
     /// use postgrest::Postgrest;
     ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("users")
-    ///     .cd("age_range", "(10,20)")
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client.from("users").contained_by("age_range", "[0,10)");
     /// ```
-    pub fn cd<T, U>(self, column: T, filter: U) -> Self
+    pub fn contained_by<T, U>(self, column: T, value: U) -> Self
     where
-        T: Into<String>,
+        T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column.into(), "cd", filter)
+        self.filter(column, "cd", value)
     }
 
-    /// Finds all rows whose range value on the stated `column` is strictly to
-    /// the left of the specified `range`.
+    /// Finds the rows whose array or range value in `column` shares at least
+    /// one element with `value` (`ov`).
     ///
     /// # Example
     ///
     /// ```
     /// use postgrest::Postgrest;
     ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("users")
-    ///     .sl("age_range", (10, 20))
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client.from("users").overlaps("age_range", "[29,30)");
     /// ```
-    pub fn sl<T>(self, column: T, range: (i64, i64)) -> Self
+    pub fn overlaps<T, U>(self, column: T, value: U) -> Self
     where
-        T: Into<String>,
-    {
-        self.filter(column.into(), "sl", format!("({},{})", range.0, range.1))
-    }
-
-    /// Finds all rows whose range value on the stated `column` is strictly to
-    /// the right of the specified `range`.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("table")
-    ///     .sr("age_range", (10, 20))
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn sr<T>(self, column: T, range: (i64, i64)) -> Self
-    where
-        T: Into<String>,
-    {
-        self.filter(column.into(), "sr", format!("({},{})", range.0, range.1))
-    }
-
-    /// Finds all rows whose range value on the stated `column` does not extend
-    /// to the left of the specified `range`.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("table")
-    ///     .nxl("age_range", (10, 20))
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn nxl<T>(self, column: T, range: (i64, i64)) -> Self
-    where
-        T: Into<String>,
-    {
-        self.filter(column.into(), "nxl", format!("({},{})", range.0, range.1))
-    }
-
-    /// Finds all rows whose range value on the stated `column` does not extend
-    /// to the right of the specified `range`.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("table")
-    ///     .nxr("age_range", (10, 20))
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn nxr<T>(self, column: T, range: (i64, i64)) -> Self
-    where
-        T: Into<String>,
-    {
-        self.filter(column.into(), "nxr", format!("({},{})", range.0, range.1))
-    }
-
-    /// Finds all rows whose range value on the stated `column` is adjacent to
-    /// the specified `range`.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("table")
-    ///     .adj("age_range", (10, 20))
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn adj<T>(self, column: T, range: (i64, i64)) -> Self
-    where
-        T: Into<String>,
-    {
-        self.filter(column.into(), "adj", format!("({},{})", range.0, range.1))
-    }
-
-    /// Finds all rows whose array or range value on the stated `column`
-    /// overlaps with the specified `filter`.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("table")
-    ///     .ov("age_range", "(10,20)")
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn ov<T, U>(self, column: T, filter: U) -> Self
-    where
-        T: Into<String>,
+        T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column.into(), "ov", filter)
+        self.filter(column, "ov", value)
     }
 
-    /// Finds all rows whose tsvector value on the stated `column` matches
-    /// to_tsquery(`tsquery`).
+    /// Finds the rows whose range in `column` is strictly left of `range`
+    /// (`sl`). `range` is a PostgreSQL range literal, with its bounds: for
+    /// example `[1,10)`, `(,5]` or `[2024-01-01,2024-02-01)`.
     ///
     /// # Example
     ///
     /// ```
     /// use postgrest::Postgrest;
     ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("table")
-    ///     .fts("phrase", "The Fat Cats", Some("english"))
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client.from("users").range_lt("age_range", "[20,25)");
     /// ```
-    pub fn fts<T, U>(self, column: T, tsquery: U, config: Option<&str>) -> Self
+    pub fn range_lt<T, U>(self, column: T, range: U) -> Self
     where
-        T: Into<String>,
+        T: AsRef<str>,
         U: AsRef<str>,
     {
-        let config = if let Some(conf) = config {
-            format!("({})", conf)
-        } else {
-            String::new()
-        };
-        self.filter(column.into(), format!("fts{}", config), tsquery)
+        self.filter(column, "sl", range)
     }
 
-    /// Finds all rows whose tsvector value on the stated `column` matches
-    /// plainto_tsquery(`tsquery`).
+    /// Finds the rows whose range in `column` is strictly right of `range`
+    /// (`sr`). See [`Builder::range_lt`] for `range`.
+    pub fn range_gt<T, U>(self, column: T, range: U) -> Self
+    where
+        T: AsRef<str>,
+        U: AsRef<str>,
+    {
+        self.filter(column, "sr", range)
+    }
+
+    /// Finds the rows whose range in `column` does not extend to the left of
+    /// `range` (`nxl`). See [`Builder::range_lt`] for `range`.
+    pub fn range_gte<T, U>(self, column: T, range: U) -> Self
+    where
+        T: AsRef<str>,
+        U: AsRef<str>,
+    {
+        self.filter(column, "nxl", range)
+    }
+
+    /// Finds the rows whose range in `column` does not extend to the right of
+    /// `range` (`nxr`). See [`Builder::range_lt`] for `range`.
+    pub fn range_lte<T, U>(self, column: T, range: U) -> Self
+    where
+        T: AsRef<str>,
+        U: AsRef<str>,
+    {
+        self.filter(column, "nxr", range)
+    }
+
+    /// Finds the rows whose range in `column` touches `range` with no gap
+    /// and no overlap (`adj`). See [`Builder::range_lt`] for `range`.
+    pub fn range_adjacent<T, U>(self, column: T, range: U) -> Self
+    where
+        T: AsRef<str>,
+        U: AsRef<str>,
+    {
+        self.filter(column, "adj", range)
+    }
+
+    /// Finds the rows whose `tsvector` (or text) value in `column` matches
+    /// the full-text search `query`. `options` picks the function that
+    /// parses `query` and the text search configuration.
     ///
     /// # Example
     ///
     /// ```
-    /// use postgrest::Postgrest;
+    /// use postgrest::{Postgrest, TextSearchOptions};
     ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("table")
-    ///     .plfts("phrase", "The Fat Cats", None)
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// client.from("users").text_search(
+    ///     "catchphrase",
+    ///     "fat -cat",
+    ///     TextSearchOptions::default().websearch().config("english"),
+    /// );
     /// ```
-    pub fn plfts<T, U>(self, column: T, tsquery: U, config: Option<&str>) -> Self
+    pub fn text_search<T, U>(self, column: T, query: U, options: TextSearchOptions) -> Self
     where
-        T: Into<String>,
+        T: AsRef<str>,
         U: AsRef<str>,
     {
-        let config = if let Some(conf) = config {
-            format!("({})", conf)
-        } else {
-            String::new()
-        };
-        self.filter(column.into(), format!("plfts{}", config), tsquery)
-    }
-
-    /// Finds all rows whose tsvector value on the stated `column` matches
-    /// phraseto_tsquery(`tsquery`).
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("table")
-    ///     .phfts("phrase", "The Fat Cats", Some("english"))
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn phfts<T, U>(self, column: T, tsquery: U, config: Option<&str>) -> Self
-    where
-        T: Into<String>,
-        U: AsRef<str>,
-    {
-        let config = if let Some(conf) = config {
-            format!("({})", conf)
-        } else {
-            String::new()
-        };
-        self.filter(column.into(), format!("phfts{}", config), tsquery)
-    }
-
-    /// Finds all rows whose tsvector value on the stated `column` matches
-    /// websearch_to_tsquery(`tsquery`).
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
-    ///     .from("table")
-    ///     .wfts("phrase", "The Fat Cats", None)
-    ///     .select("*")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn wfts<T, U>(self, column: T, tsquery: U, config: Option<&str>) -> Self
-    where
-        T: Into<String>,
-        U: AsRef<str>,
-    {
-        let config = if let Some(conf) = config {
-            format!("({})", conf)
-        } else {
-            String::new()
-        };
-        self.filter(column.into(), format!("wfts{}", config), tsquery)
+        self.filter(column, options.filter_operator(), query)
     }
 }

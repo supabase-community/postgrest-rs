@@ -103,6 +103,8 @@ let sum: i64 = client
 _Not enough filters_:
 
 ```rust
+use postgrest::TextSearchOptions;
+
 let countries: Vec<Country> = client
     .from("countries")
     .eq("name", "New Zealand")                        // You can filter for equality...
@@ -115,18 +117,16 @@ let countries: Vec<Country> = client
     .is("name", "null")
     .in_("name", vec!["China", "France"])
     .neq("name", "China")
-    .fts("phrase", "The Fat Cats", Some("english"))   // ...do full text search...
-    .plfts("phrase", "The Fat Cats", None)
-    .phfts("phrase", "The Fat Cats", Some("english"))
-    .wfts("phrase", "The Fat Cats", None)
-    .cs("countries", "(10,20)")
-    .cd("countries", "(10,20)")
-    .ov("population_range", "(100,500)")
-    .sl("population_range", (100, 500))               // ...and range operations!
-    .sr("population_range", (100, 500))               // Find out more about the filters at:
-    .nxl("population_range", (100, 500))              // https://postgrest.org/en/stable/api.html#operators
-    .nxr("population_range", (100, 500))
-    .adj("population_range", (100, 500))
+    .text_search("phrase", "The Fat Cats",            // ...do full text search...
+        TextSearchOptions::default().websearch().config("english"))
+    .contains("languages", "{en,de}")
+    .contained_by("languages", "{en,de,fr}")
+    .overlaps("population_range", "[100,500)")
+    .range_lt("population_range", "[100,500)")        // ...and range operations!
+    .range_gt("population_range", "[100,500)")        // Find out more about the filters at:
+    .range_gte("population_range", "[100,500)")       // https://postgrest.org/en/stable/api.html#operators
+    .range_lte("population_range", "[100,500)")
+    .range_adjacent("population_range", "[100,500)")
     .select("*")
     .execute()
     .await?;
