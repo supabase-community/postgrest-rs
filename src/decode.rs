@@ -171,7 +171,7 @@ pub(crate) fn from_json<T: DeserializeOwned>(body: &[u8]) -> crate::Result<T> {
 /// "Results contain 0 rows, ...").
 fn is_no_row(error: &ApiError) -> bool {
     error.status == StatusCode::NOT_ACCEPTABLE
-        && error.code.as_deref() == Some("PGRST116")
+        && error.code.as_deref() == Some(crate::codes::NOT_ONE_ROW)
         && error
             .details
             .as_deref()
