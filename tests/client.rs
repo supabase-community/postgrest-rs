@@ -1,7 +1,7 @@
 // These tests use Tokio or a native HTTP client; tests/wasm.rs covers wasm32.
 #![cfg(not(target_arch = "wasm32"))]
 
-use postgrest::{OrderOptions, Postgrest, PostgrestError};
+use postgrest::{OrderOptions, Postgrest};
 
 use serde_json::{Value, json};
 use std::error::Error;
@@ -387,7 +387,7 @@ async fn invalid_auth_token_is_an_execute_error() {
         .await;
 
     assert!(
-        matches!(&result, Err(PostgrestError::Request(e)) if e.is_builder()),
+        matches!(&result, Err(postgrest::Error::Request(e)) if e.is_builder()),
         "{result:?}"
     );
 }

@@ -11,8 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use postgrest::{
-    Builder, ExplainOptions, OrderOptions, PlanFormat, Postgrest, PostgrestError, Returning,
-    TextSearchOptions,
+    Builder, ExplainOptions, OrderOptions, PlanFormat, Postgrest, Returning, TextSearchOptions,
 };
 use reqwest::{Client, header::HeaderMap};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::any};
@@ -457,7 +456,7 @@ async fn with_client_timeout_applies() {
         .expect_err("the request times out");
 
     assert!(
-        matches!(&error, PostgrestError::Request(e) if e.is_timeout()),
+        matches!(&error, postgrest::Error::Request(e) if e.is_timeout()),
         "{error:?}"
     );
 }
@@ -538,7 +537,7 @@ async fn a_body_that_cannot_be_serialized_is_an_error_before_sending() {
         .await;
 
     assert!(
-        matches!(result, Err(PostgrestError::Serialize(_))),
+        matches!(result, Err(postgrest::Error::Serialize(_))),
         "{result:?}"
     );
     let requests = server.received_requests().await.expect("recording is on");
@@ -554,7 +553,7 @@ async fn a_string_body_is_an_error() {
         |c: Postgrest| c.rpc("add", r#"{"a":1}"#),
     ] {
         let result = make(Postgrest::new("http://localhost:1")).build();
-        let Err(PostgrestError::Serialize(error)) = result else {
+        let Err(postgrest::Error::Serialize(error)) = result else {
             panic!("expected a serialization error, got {result:?}");
         };
         assert!(error.to_string().contains("insert_raw"), "{error}");

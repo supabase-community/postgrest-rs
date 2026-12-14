@@ -67,3 +67,21 @@ async fn send_returns_the_error_response() -> Result<(), Box<dyn std::error::Err
     assert!(resp.text().await?.contains("PGRST116"));
     Ok(())
 }
+
+/// Errors are `postgrest::Error`, results are `postgrest::Result`, and the
+/// status is an `http::StatusCode`.
+#[tokio::test]
+async fn api_error_status_is_a_status_code() -> postgrest::Result<()> {
+    use postgrest::http::StatusCode;
+
+    let result: postgrest::Result<serde_json::Value> = single_with_no_rows().execute().await;
+    let Err(postgrest::Error::Api(error)) = result else {
+        panic!("expected a PostgREST error, got {result:?}");
+    };
+    assert_eq!(error.status, StatusCode::NOT_ACCEPTABLE);
+    assert!(error.status.is_client_error());
+
+    let resp = single_with_no_rows().send().await?;
+    assert_eq!(resp.status(), StatusCode::NOT_ACCEPTABLE);
+    Ok(())
+}

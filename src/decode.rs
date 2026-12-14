@@ -6,7 +6,7 @@ use reqwest::{StatusCode, header::HeaderMap};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::{ApiError, PostgrestError};
+use crate::{ApiError, Error};
 
 /// Reads the response to a request from
 /// [`Builder::into_http`](crate::Builder::into_http), as
@@ -56,9 +56,9 @@ impl Decoder {
 
     /// Deserializes the JSON body of `response` into `T`, as
     /// [`Builder::execute`](crate::Builder::execute) does: a non-success
-    /// status code is [`PostgrestError::Api`], and an empty body
+    /// status code is [`Error::Api`], and an empty body
     /// deserializes as JSON `null`. An error body is read as UTF-8.
-    pub fn decode<T, B>(&self, response: &http::Response<B>) -> Result<T, PostgrestError>
+    pub fn decode<T, B>(&self, response: &http::Response<B>) -> Result<T, Error>
     where
         T: DeserializeOwned,
         B: AsRef<[u8]>,
@@ -72,7 +72,7 @@ impl Decoder {
     pub fn decode_with_count<T, B>(
         &self,
         response: &http::Response<B>,
-    ) -> Result<(T, Option<u64>), PostgrestError>
+    ) -> Result<(T, Option<u64>), Error>
     where
         T: DeserializeOwned,
         B: AsRef<[u8]>,
@@ -89,13 +89,13 @@ impl Decoder {
         status: StatusCode,
         content_range: Option<&str>,
         body: &[u8],
-    ) -> Result<(T, Option<u64>), PostgrestError> {
+    ) -> Result<(T, Option<u64>), Error> {
         if !status.is_success() {
             let error = api_error(status, body);
             if self.shape == Shape::MaybeSingleWrite && is_no_row(&error) {
                 return Ok((null()?, None));
             }
-            return Err(PostgrestError::Api(Box::new(error)));
+            return Err(Error::Api(Box::new(error)));
         }
         let body = if self.without_rows { &[][..] } else { body };
         let rows = match self.shape {
@@ -108,7 +108,7 @@ impl Decoder {
 
 /// The PostgREST error of a response with a non-success `status`.
 pub(crate) fn api_error(status: StatusCode, body: &[u8]) -> ApiError {
-    ApiError::new(status.as_u16(), String::from_utf8_lossy(body).into_owned())
+    ApiError::new(status, String::from_utf8_lossy(body).into_owned())
 }
 
 /// The `Content-Range` header, such as `0-24/3573`.
@@ -123,16 +123,16 @@ pub(crate) fn total(content_range: &str) -> Option<u64> {
 }
 
 /// Deserializes a JSON body. An empty body deserializes as JSON `null`.
-pub(crate) fn from_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, PostgrestError> {
+pub(crate) fn from_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
     let json: &[u8] = if body.is_empty() { b"null" } else { body };
-    serde_json::from_slice(json).map_err(PostgrestError::Deserialize)
+    serde_json::from_slice(json).map_err(Error::Deserialize)
 }
 
 /// Whether `error` is PostgREST's answer to a single-object request that
 /// matched no row. Its details read "The result contains 0 rows" (v10:
 /// "Results contain 0 rows, ...").
 fn is_no_row(error: &ApiError) -> bool {
-    error.status == 406
+    error.status == StatusCode::NOT_ACCEPTABLE
         && error.code.as_deref() == Some("PGRST116")
         && error
             .details
@@ -141,7 +141,7 @@ fn is_no_row(error: &ApiError) -> bool {
 }
 
 /// JSON `null` as `T`.
-fn null<T: DeserializeOwned>() -> Result<T, PostgrestError> {
+fn null<T: DeserializeOwned>() -> Result<T, Error> {
     from_json(b"")
 }
 
@@ -163,7 +163,7 @@ fn range_rows(content_range: &str) -> Option<u64> {
 /// elements of an array, or one row. One row is the single element of an
 /// array of one, or else the body itself (a function that returns `int[]`).
 /// More than one row is the error PostgREST gives for a single object.
-fn at_most_one<T: DeserializeOwned>(body: &[u8], rows: Option<u64>) -> Result<T, PostgrestError> {
+fn at_most_one<T: DeserializeOwned>(body: &[u8], rows: Option<u64>) -> Result<T, Error> {
     match rows {
         Some(0) => return null(),
         Some(2..) => return Err(more_than_one_row()),
@@ -181,18 +181,18 @@ fn at_most_one<T: DeserializeOwned>(body: &[u8], rows: Option<u64>) -> Result<T,
         (1, value) => value,
         _ => return Err(more_than_one_row()),
     };
-    serde_json::from_value(row).map_err(PostgrestError::Deserialize)
+    serde_json::from_value(row).map_err(Error::Deserialize)
 }
 
 /// The error PostgREST gives when more than one row matches a request for
 /// one object.
-fn more_than_one_row() -> PostgrestError {
+fn more_than_one_row() -> Error {
     let body = serde_json::json!({
         "code": "PGRST116",
         "message": "Cannot coerce the result to a single JSON object",
         "details": "The result contains more than one row",
     });
-    PostgrestError::Api(Box::new(ApiError::new(406, body.to_string())))
+    Error::Api(Box::new(ApiError::new(StatusCode::NOT_ACCEPTABLE, body.to_string())))
 }
 
 #[cfg(test)]
@@ -258,7 +258,7 @@ mod tests {
         let error = TABLE
             .decode::<Value, _>(&response(200, &[], "id\n1"))
             .unwrap_err();
-        assert!(matches!(error, PostgrestError::Deserialize(_)), "{error:?}");
+        assert!(matches!(error, Error::Deserialize(_)), "{error:?}");
     }
 
     #[test]
@@ -322,9 +322,9 @@ mod tests {
 
     #[test]
     fn is_no_row_reads_the_row_count_in_details() {
-        let error = |status, details: &str| {
+        let error = |status: u16, details: &str| {
             ApiError::new(
-                status,
+                StatusCode::from_u16(status).unwrap(),
                 json!({"code": "PGRST116", "details": details}).to_string(),
             )
         };

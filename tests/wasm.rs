@@ -11,7 +11,7 @@
 mod common;
 
 use common::{REST_URL, api_error};
-use postgrest::{Postgrest, PostgrestError};
+use postgrest::Postgrest;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -98,7 +98,7 @@ async fn unreachable_server_is_a_request_error() {
         .await;
 
     assert!(
-        matches!(result, Err(PostgrestError::Request(_))),
+        matches!(result, Err(postgrest::Error::Request(_))),
         "{result:?}"
     );
 }

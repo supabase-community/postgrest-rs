@@ -2,12 +2,13 @@
 
 use std::{fmt, sync::Arc};
 
+use http::StatusCode;
 use serde_json::Value;
 
 /// An error from [`Builder::execute`](crate::Builder::execute).
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum PostgrestError {
+pub enum Error {
     /// The request could not be built or sent, or the body of a successful
     /// response could not be read.
     Request(RequestError),
@@ -28,8 +29,9 @@ pub enum PostgrestError {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ApiError {
-    /// HTTP status code of the response, for example `406`.
-    pub status: u16,
+    /// HTTP status code of the response, for example
+    /// [`StatusCode::NOT_ACCEPTABLE`] (406).
+    pub status: StatusCode,
     /// PostgREST or PostgreSQL error code, for example `"PGRST116"` or
     /// `"23505"`.
     pub code: Option<String>,
@@ -44,7 +46,7 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    pub(crate) fn new(status: u16, body: String) -> Self {
+    pub(crate) fn new(status: StatusCode, body: String) -> Self {
         // Read each field on its own, so one field of another type (for
         // example a numeric `code` from a gateway) does not hide the others.
         let parsed: Value = serde_json::from_str(&body).unwrap_or_default();
@@ -64,8 +66,8 @@ impl ApiError {
     }
 }
 
-impl PostgrestError {
-    /// The PostgREST error, if this is [`PostgrestError::Api`].
+impl Error {
+    /// The PostgREST error, if this is [`Error::Api`].
     ///
     /// # Example
     ///
@@ -83,7 +85,7 @@ impl PostgrestError {
     /// ```
     pub fn api(&self) -> Option<&ApiError> {
         match self {
-            PostgrestError::Api(error) => Some(error),
+            Error::Api(error) => Some(error),
             _ => None,
         }
     }
@@ -92,12 +94,6 @@ impl PostgrestError {
 impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "PostgREST returned {}", self.status)?;
-        let reason = reqwest::StatusCode::from_u16(self.status)
-            .ok()
-            .and_then(|status| status.canonical_reason());
-        if let Some(reason) = reason {
-            write!(f, " {}", reason)?;
-        }
         if let Some(code) = &self.code {
             write!(f, " ({})", code)?;
         }
@@ -111,24 +107,24 @@ impl fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-impl fmt::Display for PostgrestError {
+impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PostgrestError::Request(e) => write!(f, "request error: {}", e),
-            PostgrestError::Api(e) => e.fmt(f),
-            PostgrestError::Serialize(e) => write!(f, "serialization error: {}", e),
-            PostgrestError::Deserialize(e) => write!(f, "deserialization error: {}", e),
+            Error::Request(e) => write!(f, "request error: {}", e),
+            Error::Api(e) => e.fmt(f),
+            Error::Serialize(e) => write!(f, "serialization error: {}", e),
+            Error::Deserialize(e) => write!(f, "deserialization error: {}", e),
         }
     }
 }
 
-impl std::error::Error for PostgrestError {
+impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            PostgrestError::Request(e) => Some(e),
-            PostgrestError::Api(e) => Some(e.as_ref()),
-            PostgrestError::Serialize(e) => Some(e.as_ref()),
-            PostgrestError::Deserialize(e) => Some(e),
+            Error::Request(e) => Some(e),
+            Error::Api(e) => Some(e.as_ref()),
+            Error::Serialize(e) => Some(e.as_ref()),
+            Error::Deserialize(e) => Some(e),
         }
     }
 }
@@ -190,11 +186,11 @@ impl std::error::Error for RequestError {
     }
 }
 
-impl PostgrestError {
+impl Error {
     /// Wraps a reqwest error. A function instead of a `From` impl, which
     /// would be public and put the reqwest type in the API.
     pub(crate) fn request(error: reqwest::Error) -> Self {
-        PostgrestError::Request(RequestError(error))
+        Error::Request(RequestError(error))
     }
 }
 
@@ -205,7 +201,7 @@ mod tests {
     #[test]
     fn api_error_parses_postgrest_body() {
         let body = r#"{"code":"PGRST116","details":"The result contains 0 rows","hint":null,"message":"JSON object requested, multiple (or no) rows returned"}"#;
-        let err = ApiError::new(406, body.to_string());
+        let err = ApiError::new(StatusCode::NOT_ACCEPTABLE, body.to_string());
         assert_eq!(err.code.as_deref(), Some("PGRST116"));
         assert_eq!(err.details.as_deref(), Some("The result contains 0 rows"));
         assert_eq!(err.hint, None);
@@ -218,7 +214,7 @@ mod tests {
     #[test]
     fn api_error_keeps_fields_when_one_has_another_type() {
         let body = r#"{"code":401,"message":"Invalid API key","details":{"a":1}}"#;
-        let err = ApiError::new(401, body.to_string());
+        let err = ApiError::new(StatusCode::UNAUTHORIZED, body.to_string());
         assert_eq!(err.code.as_deref(), Some("401"));
         assert_eq!(err.message.as_deref(), Some("Invalid API key"));
         assert_eq!(err.details.as_deref(), Some(r#"{"a":1}"#));
@@ -227,7 +223,7 @@ mod tests {
 
     #[test]
     fn api_error_keeps_non_json_body() {
-        let err = ApiError::new(502, "upstream down".to_string());
+        let err = ApiError::new(StatusCode::BAD_GATEWAY, "upstream down".to_string());
         assert_eq!(err.code, None);
         assert_eq!(err.body, "upstream down");
         assert_eq!(

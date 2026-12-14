@@ -1,9 +1,10 @@
 //! The response of a PostgREST request.
 
+use http::StatusCode;
 use serde::de::DeserializeOwned;
 
 use crate::{
-    PostgrestError,
+    Error,
     decode::{self, Decoder},
 };
 
@@ -20,9 +21,9 @@ impl Response {
         Response { inner }
     }
 
-    /// The HTTP status code, for example `200`.
-    pub fn status(&self) -> u16 {
-        self.inner.status().as_u16()
+    /// The HTTP status code, for example [`StatusCode::OK`].
+    pub fn status(&self) -> StatusCode {
+        self.inner.status()
     }
 
     /// Whether the status code is a success (2xx).
@@ -51,37 +52,34 @@ impl Response {
     }
 
     /// Reads the body as text.
-    pub async fn text(self) -> Result<String, PostgrestError> {
-        self.inner.text().await.map_err(PostgrestError::request)
+    pub async fn text(self) -> Result<String, Error> {
+        self.inner.text().await.map_err(Error::request)
     }
 
     /// Reads the body as bytes. This can copy the body; for the shared
     /// buffer, use [`Response::into_reqwest`] and its `bytes()`.
-    pub async fn bytes(self) -> Result<Vec<u8>, PostgrestError> {
+    pub async fn bytes(self) -> Result<Vec<u8>, Error> {
         self.inner
             .bytes()
             .await
             .map(Vec::from)
-            .map_err(PostgrestError::request)
+            .map_err(Error::request)
     }
 
     /// Reads the JSON body and deserializes it into `T`. An empty body
     /// deserializes as JSON `null`.
-    pub async fn json<T>(self) -> Result<T, PostgrestError>
+    pub async fn json<T>(self) -> Result<T, Error>
     where
         T: DeserializeOwned,
     {
-        let bytes = self.inner.bytes().await.map_err(PostgrestError::request)?;
+        let bytes = self.inner.bytes().await.map_err(Error::request)?;
         decode::from_json(&bytes)
     }
 
     /// Reads the body as `decoder` says, for [`Builder::execute`].
     ///
     /// [`Builder::execute`]: crate::Builder::execute
-    pub(crate) async fn decode<T>(
-        self,
-        decoder: Decoder,
-    ) -> Result<(T, Option<u64>), PostgrestError>
+    pub(crate) async fn decode<T>(self, decoder: Decoder) -> Result<(T, Option<u64>), Error>
     where
         T: DeserializeOwned,
     {
@@ -95,10 +93,10 @@ impl Response {
     /// [`Builder::execute_raw`].
     ///
     /// [`Builder::execute_raw`]: crate::Builder::execute_raw
-    pub(crate) async fn into_error(self) -> PostgrestError {
+    pub(crate) async fn into_error(self) -> Error {
         let status = self.inner.status();
         match self.body().await {
-            Ok(body) => PostgrestError::Api(Box::new(decode::api_error(status, body.as_ref()))),
+            Ok(body) => Error::Api(Box::new(decode::api_error(status, body.as_ref()))),
             Err(error) => error,
         }
     }
@@ -106,9 +104,9 @@ impl Response {
     /// Reads the body. The body of an error is read as text (UTF-8, or the
     /// charset of the response with reqwest's `charset` feature); if it
     /// cannot be read, it is empty, so the error keeps its status.
-    async fn body(self) -> Result<impl AsRef<[u8]>, PostgrestError> {
+    async fn body(self) -> Result<impl AsRef<[u8]>, Error> {
         if self.is_success() {
-            return self.inner.bytes().await.map_err(PostgrestError::request);
+            return self.inner.bytes().await.map_err(Error::request);
         }
         Ok(self.inner.text().await.unwrap_or_default().into())
     }

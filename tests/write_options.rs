@@ -7,7 +7,7 @@
 mod common;
 
 use common::{REST_URL, postgrest_major};
-use postgrest::{Postgrest, PostgrestError, Returning};
+use postgrest::{Postgrest, Returning};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -18,7 +18,7 @@ struct User {
 }
 
 /// Deletes the users whose name starts with `prefix`, left by an earlier run.
-async fn delete_users(prefix: &str) -> Result<(), PostgrestError> {
+async fn delete_users(prefix: &str) -> Result<(), postgrest::Error> {
     Postgrest::new(REST_URL)
         .from("users")
         .like("username", format!("{prefix}%"))
@@ -28,7 +28,7 @@ async fn delete_users(prefix: &str) -> Result<(), PostgrestError> {
 }
 
 #[tokio::test]
-async fn ignore_duplicates_keeps_the_existing_row() -> Result<(), PostgrestError> {
+async fn ignore_duplicates_keeps_the_existing_row() -> Result<(), postgrest::Error> {
     let client = Postgrest::new(REST_URL);
     let prefix = "ignore-duplicates-";
     let username = format!("{prefix}1");
@@ -62,7 +62,7 @@ async fn ignore_duplicates_keeps_the_existing_row() -> Result<(), PostgrestError
 }
 
 #[tokio::test]
-async fn default_to_null_false_uses_column_defaults() -> Result<(), PostgrestError> {
+async fn default_to_null_false_uses_column_defaults() -> Result<(), postgrest::Error> {
     if postgrest_major().await < 11 {
         return Ok(());
     }
@@ -87,7 +87,7 @@ async fn default_to_null_false_uses_column_defaults() -> Result<(), PostgrestErr
 }
 
 #[tokio::test]
-async fn keys_of_later_rows_are_written() -> Result<(), PostgrestError> {
+async fn keys_of_later_rows_are_written() -> Result<(), postgrest::Error> {
     let prefix = "later-keys-";
     delete_users(prefix).await?;
     let mut users: Vec<User> = Postgrest::new(REST_URL)
@@ -135,7 +135,7 @@ async fn returning_minimal_or_headers_only_has_no_body() -> Result<(), Box<dyn s
 }
 
 #[tokio::test]
-async fn max_affected_rolls_back_a_larger_change() -> Result<(), PostgrestError> {
+async fn max_affected_rolls_back_a_larger_change() -> Result<(), postgrest::Error> {
     if postgrest_major().await < 13 {
         return Ok(());
     }
@@ -193,12 +193,13 @@ async fn a_write_without_select_returns_no_rows() -> Result<(), Box<dyn std::err
     let body = resp.text().await?;
     delete_users(prefix).await?;
 
-    assert_eq!((status, body.as_str()), (201, ""));
+    assert_eq!(status, 201);
+    assert_eq!(body, "");
     Ok(())
 }
 
 #[tokio::test]
-async fn select_on_a_write_returns_the_selected_columns() -> Result<(), PostgrestError> {
+async fn select_on_a_write_returns_the_selected_columns() -> Result<(), postgrest::Error> {
     let prefix = "select-after-write-";
     let username = format!("{prefix}1");
     delete_users(prefix).await?;
@@ -217,7 +218,7 @@ async fn select_on_a_write_returns_the_selected_columns() -> Result<(), Postgres
 
 /// Counting does not ask for the written rows (database.mutate.count).
 #[tokio::test]
-async fn count_on_a_write_returns_no_rows() -> Result<(), PostgrestError> {
+async fn count_on_a_write_returns_no_rows() -> Result<(), postgrest::Error> {
     let prefix = "count-write-";
     delete_users(prefix).await?;
 

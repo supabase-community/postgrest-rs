@@ -12,15 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - reqwest is now 0.13 (was 0.11), and its types are no longer part of the
   main API ([#89](https://github.com/supabase-community/postgrest-rs/issues/89)):
   - `execute_raw()` and `send()` return `postgrest::Response`, with
-    `status() -> u16`, `is_success()`, `header(name)`, `text()`,
+    `status() -> http::StatusCode`, `is_success()`, `header(name)`, `text()`,
     `bytes() -> Vec<u8>`, `json::<T>()` and `into_reqwest()`. For the other
     reqwest response methods (`headers()`, `url()`, `bytes()` as `Bytes`, ...),
     call `into_reqwest()` first.
-  - `PostgrestError::Request` holds a `postgrest::RequestError`, with
+  - `Error::Request` holds a `postgrest::RequestError`, with
     `is_timeout()`, `is_connect()`, `is_builder()`, `is_body()` and
-    `as_reqwest()`. `From<reqwest::Error> for PostgrestError` is removed: map
+    `as_reqwest()`. `From<reqwest::Error> for Error` is removed: map
     a reqwest error yourself instead of using `?`.
-  - `ApiError::status` is a `u16`.
+  - `ApiError::status` is an `http::StatusCode`, as is `Response::status()`
+    ([#144](https://github.com/supabase-community/postgrest-rs/issues/144)).
+    It compares with a number (`status == 404`) and has `is_client_error()`.
   - `Builder::new` is no longer public: start requests with
     `Postgrest::from` and `Postgrest::rpc`.
 
@@ -29,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RequestError::as_reqwest`, and the `postgrest::reqwest` re-export). A move
   to a new reqwest major version is a major release of this crate
   ([#135](https://github.com/supabase-community/postgrest-rs/issues/135)).
+- The error type is `postgrest::Error`, and `postgrest::Result<T>` is a
+  `Result` with it
+  ([#144](https://github.com/supabase-community/postgrest-rs/issues/144)).
 - `ApiError`, `PlanFormat` and `ExplainOptions` are `#[non_exhaustive]`, so
   later releases can add fields and variants. The `ExplainOptions` fields are
   private: build it with `ExplainOptions::default().format(..).analyze(..)`
@@ -49,10 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [#91](https://github.com/supabase-community/postgrest-rs/issues/91)).
 - `insert_header()` takes any `AsRef<str>` name instead of `IntoHeaderName`.
   `HeaderName` constants still work.
-- `execute()` returns `Err(PostgrestError::Api(..))` for a non-2xx response,
+- `execute()` returns `Err(Error::Api(..))` for a non-2xx response,
   with PostgREST's `code`, `message`, `details` and `hint`
   ([#87](https://github.com/supabase-community/postgrest-rs/issues/87)). A
-  request error is `PostgrestError::Request`. To get the response whatever
+  request error is `Error::Request`. To get the response whatever
   its status, call the new `send()`.
 - Typed bodies and results are the main API, and the `serde` feature is gone:
   serde is always a dependency
@@ -68,11 +73,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | `insert_json(&rows)?`, `upsert_json`, `update_json`, `rpc_json` | `insert(&rows)`, `upsert`, `update`, `rpc` |
   | `execute_json::<T>()` | `execute::<T>()` |
 
-  A body that cannot be serialized is `PostgrestError::Serialize` from
+  A body that cannot be serialized is `Error::Serialize` from
   `execute()`, so the chain no longer needs `?`. A 1.x call that still passes
   a JSON string to `insert`, `upsert`, `update` or `rpc` compiles, but
-  returns `PostgrestError::Serialize` naming the `_raw` method to use. `Builder::build()` returns a
-  `Result`. `Builder::rpc()` and `From<serde_json::Error> for PostgrestError`
+  returns `Error::Serialize` naming the `_raw` method to use. `Builder::build()` returns a
+  `Result`. `Builder::rpc()` and `From<serde_json::Error> for Error`
   are removed.
 - An insert, upsert, update or delete returns no rows unless you chain
   `select(columns)`, as in the other Supabase SDKs
@@ -215,7 +220,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#78](https://github.com/supabase-community/postgrest-rs/issues/78)).
 - The client of `Postgrest::new` no longer follows a redirect to another
   origin, which received the API key and the request body. It returns the
-  redirect as `PostgrestError::Api`, also for a redirect from `http` to
+  redirect as `Error::Api`, also for a redirect from `http` to
   `https` on the same host: use the final URL. A redirect within the origin
   is still followed. A client from `with_client` keeps its own redirect policy, so set
   one that does not leave the origin, such as `Policy::none()`

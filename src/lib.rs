@@ -18,7 +18,7 @@
 //!     name: String,
 //! }
 //!
-//! # async fn run() -> Result<(), postgrest::PostgrestError> {
+//! # async fn run() -> Result<(), postgrest::Error> {
 //! let client = Postgrest::new("https://your.postgrest.endpoint");
 //! let countries: Vec<Country> = client
 //!     .from("countries")
@@ -46,7 +46,7 @@
 //!     status: String,
 //! }
 //!
-//! # async fn run() -> Result<(), postgrest::PostgrestError> {
+//! # async fn run() -> Result<(), postgrest::Error> {
 //! # let client = Postgrest::new("https://your.postgrest.endpoint");
 //! let inserted: Vec<User> = client
 //!     .from("users")
@@ -63,7 +63,7 @@
 //! # use postgrest::Postgrest;
 //! use serde_json::json;
 //!
-//! # async fn run() -> Result<(), postgrest::PostgrestError> {
+//! # async fn run() -> Result<(), postgrest::Error> {
 //! # let client = Postgrest::new("https://your.postgrest.endpoint");
 //! let sum: i64 = client
 //!     .rpc("add", &json!({ "a": 1, "b": 2 }))
@@ -78,7 +78,7 @@
 //! string, and [`Builder::execute_raw`] returns the response to read
 //! yourself.
 //!
-//! A non-2xx response is [`PostgrestError::Api`], with PostgREST's `code`,
+//! A non-2xx response is [`Error::Api`], with PostgREST's `code`,
 //! `message`, `details` and `hint`.
 //!
 //! ## Features
@@ -108,7 +108,7 @@ mod response;
 use builder::Headers;
 pub use builder::{Builder, ExplainOptions, OrderOptions, PlanFormat, Returning};
 pub use decode::Decoder;
-pub use error::{ApiError, PostgrestError, RequestError};
+pub use error::{ApiError, Error, RequestError};
 pub use filter::TextSearchOptions;
 /// The `http` version of [`Builder::into_http`] and [`Decoder`], to send
 /// requests with another HTTP client.
@@ -125,6 +125,9 @@ pub use http;
 /// major release of this crate.
 pub use reqwest;
 use reqwest::Client;
+
+/// A `Result` whose error is this crate's [`Error`].
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub use response::Response;
 use serde::Serialize;
 
@@ -149,7 +152,7 @@ impl Postgrest {
     /// The default client follows a redirect only within the origin (scheme,
     /// host and port) of the request. A redirect to another origin, also
     /// from `http` to `https` on the same host, is returned as the response,
-    /// so [`Builder::execute`] returns it as [`PostgrestError::Api`]: the
+    /// so [`Builder::execute`] returns it as [`Error::Api`]: the
     /// headers, such as the API key, and the body never reach the other
     /// origin. To read its `Location`, use [`Builder::send`].
     ///
@@ -286,7 +289,7 @@ impl Postgrest {
     /// use postgrest::Postgrest;
     /// use serde_json::json;
     ///
-    /// # async fn run() -> Result<(), postgrest::PostgrestError> {
+    /// # async fn run() -> Result<(), postgrest::Error> {
     /// let client = Postgrest::new("http://your.postgrest.endpoint");
     /// let product: i64 = client
     ///     .rpc("multiply", &json!({ "a": 1, "b": 2 }))
