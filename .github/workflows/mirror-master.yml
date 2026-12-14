@@ -4,12 +4,9 @@ name: Mirror main to master
 # `branch = "master"` in Cargo.toml keep getting the latest commit because
 # this workflow fast-forwards `master` to `main` on every push to `main`.
 #
-# Run it by hand right after the rename: the rename moves `master` away and
-# does not fire a push event, so `master` is missing until the next push.
-#
-# Protect `master` against force pushes and deletion. The push below uses
-# GITHUB_TOKEN, so a rule that restricts who can push to `master` needs a
-# bypass for the actor that runs it (for example a GitHub App token).
+# The `master mirror` ruleset blocks force pushes to `master` and its
+# deletion. Do not add a rule that restricts who can push: the push below uses
+# GITHUB_TOKEN, and such a rule would block it.
 #
 # Remove this workflow one deprecation period after the 2.0.0 release
 # (#79, step 5).

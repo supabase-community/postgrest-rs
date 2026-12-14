@@ -173,13 +173,13 @@ Versions in between are expected to work.
 
 ## Default branch: `main`
 
-The default branch moves from `master` to `main`
-([#79](https://github.com/supabase-community/postgrest-rs/issues/79)). After the move,
+The default branch moved from `master` to `main`
+([#79](https://github.com/supabase-community/postgrest-rs/issues/79)).
 `master` is kept as a read-only mirror of `main`, so git dependencies with
 `branch = "master"` still get the latest commit until some time after the
 2.0.0 release. Switch to `branch = "main"`.
 
-To update a local clone after the move:
+To update a local clone:
 
 ```sh
 git branch -m master main

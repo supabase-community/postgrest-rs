@@ -151,8 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Project
 
-- The default branch moves from `master` to `main`; `master` stays as a
-  mirror for a while ([#79](https://github.com/supabase-community/postgrest-rs/issues/79)).
+- The default branch moved from `master` to `main`; `master` stays as a
+  read-only mirror for a while ([#79](https://github.com/supabase-community/postgrest-rs/issues/79)).
 - CI tests against PostgREST v10.1.2, v14.18 and v16.8.
 - Releases are made with release-plz, and this changelog is kept from now on.
 

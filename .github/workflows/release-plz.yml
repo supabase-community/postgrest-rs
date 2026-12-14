@@ -11,9 +11,7 @@ name: Release-plz
 
 on:
   push:
-    # Only the default branch runs the jobs (see `if:`), before and after the
-    # rename of master to main (#79).
-    branches: [main, master]
+    branches: [main]
   # To retry a failed publish.
   workflow_dispatch:
 
