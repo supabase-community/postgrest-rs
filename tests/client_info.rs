@@ -27,37 +27,16 @@ async fn requests_carry_the_client_info() {
         .await
         .expect("the header is sent");
 
+    // The unit tests in src/client_info.rs check the platform names.
     let mut parts = value.split("; ");
-    let product = parts.next().unwrap();
     assert_eq!(
-        product,
-        format!("postgrest-rs/{}", env!("CARGO_PKG_VERSION"))
+        parts.next(),
+        Some(format!("postgrest-rs/{}", env!("CARGO_PKG_VERSION")).as_str())
     );
-    let params: Vec<(&str, &str)> = parts.map(|p| p.split_once('=').unwrap()).collect();
-    for (key, value) in &params {
-        assert!(
-            matches!(*key, "platform" | "platform-architecture"),
-            "{key}"
-        );
-        assert!(!value.is_empty());
-    }
-    let platform = params
-        .iter()
-        .find(|(key, _)| *key == "platform")
-        .map(|(_, v)| *v);
-    if cfg!(target_os = "linux") {
-        assert_eq!(platform, Some("Linux"));
-    } else if cfg!(target_os = "macos") {
-        assert_eq!(platform, Some("macOS"));
-    }
-    let arch = params
-        .iter()
-        .find(|(key, _)| *key == "platform-architecture")
-        .map(|(_, v)| *v);
-    if cfg!(target_arch = "x86_64") {
-        assert_eq!(arch, Some("amd64"));
-    } else if cfg!(target_arch = "aarch64") {
-        assert_eq!(arch, Some("arm64"));
+    for param in parts {
+        let (key, value) = param.split_once('=').expect("a key=value parameter");
+        assert!(matches!(key, "platform" | "platform-architecture"), "{key}");
+        assert!(!value.is_empty(), "{key}");
     }
 }
 
