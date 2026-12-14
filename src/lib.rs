@@ -322,30 +322,31 @@ impl Postgrest {
 /// The client of [`Postgrest::new`]: reqwest's default, except that a
 /// redirect to another origin is not followed.
 /// See https://github.com/supabase/sdk/blob/main/docs/principles.md#redirects-stay-on-the-origin
-#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
 fn default_client() -> Client {
-    use reqwest::redirect::Policy;
+    // The targets where reqwest uses `fetch`, which has no redirect policy:
+    // it follows redirects itself.
+    #[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
+    {
+        Client::new()
+    }
+    #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
+    {
+        use reqwest::redirect::Policy;
 
-    let default = Policy::default();
-    let policy = Policy::custom(move |attempt| {
-        let origin = attempt.previous().first().map(reqwest::Url::origin);
-        if origin.as_ref() == Some(&attempt.url().origin()) {
-            default.redirect(attempt)
-        } else {
-            attempt.stop()
-        }
-    });
-    Client::builder()
-        .redirect(policy)
-        .build()
-        .expect("the default client builds, as with Client::new")
-}
-
-/// The client of [`Postgrest::new`] where reqwest uses `fetch`, which has
-/// no redirect policy: it follows redirects itself.
-#[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
-fn default_client() -> Client {
-    Client::new()
+        let default = Policy::default();
+        let policy = Policy::custom(move |attempt| {
+            let origin = attempt.previous().first().map(reqwest::Url::origin);
+            if origin.as_ref() == Some(&attempt.url().origin()) {
+                default.redirect(attempt)
+            } else {
+                attempt.stop()
+            }
+        });
+        Client::builder()
+            .redirect(policy)
+            .build()
+            .expect("the default client builds, as with Client::new")
+    }
 }
 
 /// Appends path `segments` to `base`, percent-encoding each one, so a name

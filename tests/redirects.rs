@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::api_error;
+use common::{REST_URL, api_error};
 use postgrest::{Postgrest, PostgrestError};
 use serde_json::Value;
 use wiremock::{
@@ -25,11 +25,11 @@ async fn redirecting_to(location: &str) -> MockServer {
     server
 }
 
-/// `localhost` is another origin than the `127.0.0.1` of the mock server,
-/// and the PostgREST of `tests/db` answers there.
+/// The PostgREST of `tests/db` (`localhost`) is another origin than the
+/// mock server (`127.0.0.1`).
 #[tokio::test]
 async fn redirect_to_another_origin_is_returned_as_an_error() {
-    let server = redirecting_to("http://localhost:3000/users").await;
+    let server = redirecting_to(&format!("{REST_URL}/users")).await;
 
     let result = Postgrest::new(server.uri())
         .insert_header("apikey", "secret-key")
