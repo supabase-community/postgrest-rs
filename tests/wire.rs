@@ -174,6 +174,16 @@ async fn limit_sets_the_limit() {
     assert_query(&request, &[("limit", "3")]);
 }
 
+/// Row numbers are `u64` on every target, also above `u32::MAX`, which a
+/// `usize` could not hold on wasm32.
+#[tokio::test]
+async fn row_numbers_are_u64() {
+    let big = u64::from(u32::MAX) + 1;
+    let request = sent(|client| client.from("users").range(big, big + 9)).await;
+
+    assert_query(&request, &[("offset", "4294967296"), ("limit", "10")]);
+}
+
 /// `like` and `ilike` only read their pattern, so a shared `Arc<str>`
 /// works; it has no `Into<String>`.
 #[tokio::test]

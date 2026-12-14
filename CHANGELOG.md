@@ -118,7 +118,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | `plfts(..)`, `phfts(..)`, `wfts(..)` | `text_search(..)` with `.plain()`, `.phrase()`, `.websearch()` |
 - `limit()`, `range()`, `referenced_limit()` and `referenced_range()` take
   `u64`, as `max_affected()` and the counts do; they took `usize`, which is
-  32 bits on wasm32. `like()` and `ilike()` take any `AsRef<str>` pattern
+  32 bits on wasm32. Literals still compile; convert a `usize` variable with
+  `n as u64`. `like()` and `ilike()` take any `AsRef<str>` pattern, such as
+  an `Arc<str>`; a `char` pattern needs `.to_string()`
   ([#143](https://github.com/supabase-community/postgrest-rs/issues/143)).
 - Ordering takes `OrderOptions`
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)):
