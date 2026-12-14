@@ -152,7 +152,9 @@ let csv = client
 `execute()` sends the request with reqwest, which needs a Tokio runtime. To
 send it another way, for example from a game engine, `into_http()` gives a
 plain `http::Request` and a `Decoder`. The decoder reads the response with
-the same results and errors as `execute()`:
+the same results and errors as `execute()`. Your client must return 4xx and
+5xx responses as responses, not as errors, so the decoder can read
+PostgREST's error:
 
 ```rust
 let (request, decoder) = client

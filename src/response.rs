@@ -102,15 +102,14 @@ impl Response {
         }
     }
 
-    /// Reads the body. The body of an error that cannot be read is empty,
-    /// so the error keeps its status.
+    /// Reads the body. The body of an error is read as text, with the
+    /// charset of the response; if it cannot be read, it is empty, so the
+    /// error keeps its status.
     async fn body(self) -> Result<impl AsRef<[u8]>, PostgrestError> {
-        let success = self.is_success();
-        match self.inner.bytes().await {
-            Ok(body) => Ok(body),
-            Err(_) if !success => Ok(Default::default()),
-            Err(error) => Err(PostgrestError::request(error)),
+        if self.is_success() {
+            return self.inner.bytes().await.map_err(PostgrestError::request);
         }
+        Ok(self.inner.text().await.unwrap_or_default().into())
     }
 
     /// The underlying `reqwest` response. An escape hatch: see

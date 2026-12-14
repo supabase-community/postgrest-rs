@@ -14,7 +14,7 @@ use crate::{ApiError, PostgrestError};
 /// It keeps what the request asked for, such as
 /// [`Builder::maybe_single`](crate::Builder::maybe_single), so use the
 /// decoder that came with the request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Decoder {
     shape: Shape,
 }
@@ -43,7 +43,7 @@ impl Decoder {
     /// Deserializes the JSON body of `response` into `T`, as
     /// [`Builder::execute`](crate::Builder::execute) does: a non-success
     /// status code is [`PostgrestError::Api`], and an empty body
-    /// deserializes as JSON `null`.
+    /// deserializes as JSON `null`. An error body is read as UTF-8.
     pub fn decode<T, B>(&self, response: &http::Response<B>) -> Result<T, PostgrestError>
     where
         T: DeserializeOwned,
@@ -71,7 +71,7 @@ impl Decoder {
     }
 
     pub(crate) fn read<T: DeserializeOwned>(
-        self,
+        &self,
         status: StatusCode,
         count: Option<u64>,
         body: &[u8],

@@ -1528,7 +1528,10 @@ impl Builder {
     /// and errors as [`Builder::execute`].
     ///
     /// The request has the method, URL, headers and body that
-    /// [`Builder::execute`] sends. Settings of the `reqwest` client of
+    /// [`Builder::execute`] sends. Your client must return a 4xx or 5xx
+    /// response as a response, not as an error (with ureq, set
+    /// `http_status_as_error(false)`), so the decoder can read PostgREST's
+    /// error. Settings of the `reqwest` client of
     /// [`Postgrest::with_client`](crate::Postgrest::with_client), such as
     /// its default headers or timeout, do not apply.
     ///
@@ -1971,17 +1974,18 @@ mod tests {
 
     #[test]
     fn into_http_decoder_follows_the_request() {
-        let decoder = |builder: Builder| builder.into_http().unwrap().1;
+        let decoder = |builder: Builder| format!("{:?}", builder.into_http().unwrap().1);
+        let expected = |maybe_single, is_read| format!("{:?}", Decoder::new(maybe_single, is_read));
         assert_eq!(
             decoder(table_builder().maybe_single()),
-            Decoder::new(true, true)
+            expected(true, true)
         );
         assert_eq!(
             decoder(table_builder().maybe_single().delete()),
-            Decoder::new(true, false)
+            expected(true, false)
         );
-        assert_eq!(decoder(table_builder()), Decoder::new(false, true));
-        assert_eq!(decoder(table_builder().delete()), decoder(table_builder()));
+        assert_eq!(decoder(table_builder()), expected(false, true));
+        assert_eq!(decoder(table_builder().delete()), expected(false, false));
     }
 
     #[test]
