@@ -232,3 +232,33 @@ async fn referenced_or_filters_the_embedded_rows() {
     let messages: Vec<_> = author.messages.iter().map(|m| m.message.as_str()).collect();
     assert_eq!(messages, ["Hello World 👋"]);
 }
+
+/// The ids of the seed messages (1 and 2) that `filter` keeps, in order.
+async fn message_ids(filter: impl FnOnce(Builder) -> Builder) -> Vec<i64> {
+    #[derive(Deserialize)]
+    struct Message {
+        id: i64,
+    }
+    let messages = Postgrest::new(REST_URL)
+        .from("messages")
+        .select("id")
+        .lte("id", 2)
+        .order("id", OrderOptions::default());
+    let messages: Vec<Message> = filter(messages).execute().await.expect("the filter works");
+    messages.into_iter().map(|message| message.id).collect()
+}
+
+/// Against PostgREST: a filter value can be a number, not only a string.
+#[tokio::test]
+async fn filter_values_take_numbers() {
+    assert_eq!(message_ids(|q| q.eq("id", 2)).await, [2]);
+    assert_eq!(message_ids(|q| q.neq("id", 2_i64)).await, [1]);
+    assert_eq!(message_ids(|q| q.gt("id", 1_u32)).await, [2]);
+    assert_eq!(message_ids(|q| q.in_("id", [1, 2])).await, [1, 2]);
+    assert_eq!(message_ids(|q| q.not_in("id", [1])).await, [2]);
+    assert_eq!(message_ids(|q| q.not("id", "eq", 1)).await, [2]);
+    assert_eq!(
+        message_ids(|q| q.match_([("id", 1), ("channel_id", 1)])).await,
+        [1]
+    );
+}
