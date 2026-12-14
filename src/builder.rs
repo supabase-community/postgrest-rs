@@ -858,11 +858,14 @@ impl Builder {
     /// More than one row is still [`PostgrestError::Api`] (`406`,
     /// `PGRST116`).
     ///
-    /// A read, and any function call, keeps the usual `Accept` and counts its
-    /// rows from the `Content-Range` header, as the maybe_single_row spec
-    /// says: a function that returns one array is one row, and a `HEAD`
-    /// request with more than one row is the error too. A table read also
-    /// sends `limit=2` unless you set a limit. [`Builder::execute_raw`] and
+    /// A read, and any function call, keeps the usual `Accept`, sends
+    /// `limit=2` unless you set a limit, and counts its rows from the
+    /// `Content-Range` header, as the maybe_single_row spec says. A function
+    /// that returns one array is one row: that array, except that an array
+    /// of one element reads as the element, since it cannot be told apart
+    /// from a set of one row. A `HEAD` request with more than one row is the
+    /// error too. A function call is counted on the client, so a change it
+    /// makes is not rolled back. [`Builder::execute_raw`] and
     /// [`Builder::send`] return the response as it is.
     /// An insert, update or delete asks PostgREST for one object, as
     /// [`Builder::single`] does, so PostgREST rolls back a change to more
@@ -1436,10 +1439,12 @@ impl Builder {
         {
             self.headers.map.insert("Prefer", prefer);
         }
-        if is_read && !self.rpc && self.maybe_single && self.query_mut("limit").is_none() {
-            // A table read: two rows are enough to tell that there is more
-            // than one. A function may return one value, which a limit does
-            // not fit.
+        if self.maybe_single
+            && self.counts_rows_for_maybe_single()
+            && self.query_mut("limit").is_none()
+        {
+            // Two rows are enough to tell that there is more than one. A
+            // function that returns one value answers `0-0/*` anyway.
             self.queries.push(("limit".to_owned(), "2".to_owned()));
         }
         if !is_read {
@@ -2135,6 +2140,9 @@ mod tests {
         );
         assert_eq!(decoder(table_builder()), expected(false, true));
         assert_eq!(decoder(table_builder().delete()), expected(false, false));
+        // A function call is counted on the client, also as a `POST`.
+        let call = crate::Postgrest::new(BASE_URL).rpc_raw("f", "{}");
+        assert_eq!(decoder(call.maybe_single()), expected(true, true));
     }
 
     #[test]

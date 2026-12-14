@@ -141,6 +141,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `maybe_single()`: like `single()`, but no row is `None` when you
   `execute::<Option<T>>()`
   ([#92](https://github.com/supabase-community/postgrest-rs/issues/92)).
+  It follows the Supabase maybe_single_row spec
+  ([#142](https://github.com/supabase-community/postgrest-rs/issues/142)): a
+  read or a function call, `POST` included, is counted on the client from
+  `Content-Range`, so a function that returns one array (such as `int[]`)
+  is that array, an array of one element reads as the element, and
+  `head()` with more than one row is an error. A function call is not
+  rolled back when it changes more than one row; a table write is.
 - Write options
   ([#93](https://github.com/supabase-community/postgrest-rs/issues/93)):
   `ignore_duplicates()` for upserts, `default_to_null(false)` for inserts
@@ -198,12 +205,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An invalid header value in `auth()`, `insert_header()` or `schema()` is an
   error from `execute()` instead of a panic, and `Debug` does not print it
   ([#76](https://github.com/supabase-community/postgrest-rs/issues/76)).
-- `maybe_single()` follows the Supabase maybe_single_row spec
-  ([#142](https://github.com/supabase-community/postgrest-rs/issues/142)): a
-  function call is a read whatever its method, so a `POST` call no longer
-  asks for one object; rows are counted from `Content-Range`, so a function
-  that returns one array (such as `int[]`) is that array, and `head()` with
-  more than one row is an error.
 - `Debug` for `Postgrest` and `Builder` no longer prints the values of the
   headers from `insert_header()` and `auth()`, such as the API key or the
   user's JWT. It prints `Sensitive` instead

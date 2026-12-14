@@ -682,14 +682,15 @@ async fn execute_with_count_returns_the_rows_and_the_total() {
 }
 
 /// A function call is a read for `maybe_single`, whatever its method: it
-/// keeps the usual `Accept` and gets no `limit`.
+/// keeps the usual `Accept`, and `limit=2` is enough to tell one row from
+/// more.
 #[tokio::test]
 async fn maybe_single_on_a_function_call_keeps_the_json_accept() {
     let request = sent(|client| client.rpc("f", &serde_json::json!({"a": 1})).maybe_single()).await;
 
     assert_eq!(request.method.as_str(), "POST");
     assert_eq!(header(&request, "accept"), Some("application/json"));
-    assert_eq!(request.url.query(), None);
+    assert_query(&request, &[("limit", "2")]);
 }
 
 #[tokio::test]

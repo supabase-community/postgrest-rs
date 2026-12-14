@@ -28,15 +28,16 @@ pub struct Decoder {
 enum Shape {
     /// JSON: the rows, or the result of a function.
     Json,
-    /// A `maybe_single` read: an array of at most one row.
+    /// A `maybe_single` read or function call: at most one row, counted
+    /// on the client.
     MaybeSingleRead,
     /// A `maybe_single` write: one object, or PostgREST's error for no row.
     MaybeSingleWrite,
 }
 
 impl Decoder {
-    pub(crate) fn new(maybe_single: bool, is_read: bool) -> Self {
-        let shape = match (maybe_single, is_read) {
+    pub(crate) fn new(maybe_single: bool, counted_on_client: bool) -> Self {
+        let shape = match (maybe_single, counted_on_client) {
             (false, _) => Shape::Json,
             (true, true) => Shape::MaybeSingleRead,
             (true, false) => Shape::MaybeSingleWrite,
