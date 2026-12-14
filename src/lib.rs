@@ -144,6 +144,17 @@ impl Postgrest {
     /// Creates a Postgrest client with a default `reqwest::Client`. To
     /// configure the HTTP client, use [`Postgrest::with_client`].
     ///
+    /// The default client follows a redirect only within the origin (scheme,
+    /// host and port) of the request. A redirect to another origin, also
+    /// from `http` to `https` on the same host, is returned as the response,
+    /// so [`Builder::execute`] returns it as [`PostgrestError::Api`]: the
+    /// headers, such as the API key, and the body never reach the other
+    /// origin. To read its `Location`, use [`Builder::send`].
+    ///
+    /// Where reqwest uses `fetch` (`wasm32-unknown-unknown` and
+    /// `wasm32v1-none`), `fetch` follows redirects before reqwest sees them,
+    /// so this does not apply there: see the README.
+    ///
     /// # Example
     ///
     /// ```
@@ -155,7 +166,7 @@ impl Postgrest {
     where
         T: Into<String>,
     {
-        Self::with_client(url, Client::new())
+        Self::with_client(url, default_client())
     }
 
     /// Creates a Postgrest client that sends its requests with `client`.
@@ -169,6 +180,11 @@ impl Postgrest {
     /// value. For a key in the client's default headers, mark the value
     /// with `HeaderValue::set_sensitive(true)`.
     ///
+    /// The redirect policy of `client` applies. It must not follow a
+    /// redirect to another origin: the client would send the headers, such
+    /// as the API key, there. reqwest's default policy does follow one, so
+    /// set a policy, as in the example.
+    ///
     /// # Example
     ///
     /// ```
@@ -178,6 +194,7 @@ impl Postgrest {
     ///
     /// let http = postgrest::reqwest::Client::builder()
     ///     .timeout(Duration::from_secs(10))
+    ///     .redirect(postgrest::reqwest::redirect::Policy::none())
     ///     .build()?;
     /// let client = Postgrest::with_client("http://your.postgrest.endpoint", http);
     /// # Ok::<(), postgrest::reqwest::Error>(())
@@ -313,6 +330,36 @@ impl Postgrest {
             self.headers.clone(),
             self.client.clone(),
         )
+    }
+}
+
+/// The client of [`Postgrest::new`]: reqwest's default, except that a
+/// redirect to another origin is not followed.
+/// See https://github.com/supabase/sdk/blob/main/docs/principles.md#redirects-stay-on-the-origin
+fn default_client() -> Client {
+    // The targets where reqwest uses `fetch`, which has no redirect policy:
+    // it follows redirects itself.
+    #[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
+    {
+        Client::new()
+    }
+    #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
+    {
+        use reqwest::redirect::Policy;
+
+        let default = Policy::default();
+        let policy = Policy::custom(move |attempt| {
+            let origin = attempt.previous().first().map(reqwest::Url::origin);
+            if origin.as_ref() == Some(&attempt.url().origin()) {
+                default.redirect(attempt)
+            } else {
+                attempt.stop()
+            }
+        });
+        Client::builder()
+            .redirect(policy)
+            .build()
+            .expect("the default client builds, as with Client::new")
     }
 }
 
