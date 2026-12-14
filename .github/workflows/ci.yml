@@ -139,8 +139,10 @@ jobs:
           # The three jobs build the same thing; let one of them save it.
           save-if: ${{ matrix.postgrest == 'v14.18' }}
 
+      # The default features, so the matrix tests the default TLS (rustls):
+      # with --all-features, reqwest would use native-tls.
       - name: Build
-        run: cargo test --all-features --no-run
+        run: cargo test --no-run
 
       # The PostgREST image has no shell for a compose healthcheck. A query
       # also proves that the schema is loaded.
@@ -148,7 +150,15 @@ jobs:
         run: timeout 120 sh -c 'until curl -sf http://localhost:3000/users > /dev/null; do sleep 2; done'
 
       - name: Run tests
-        run: cargo test --all-features
+        run: cargo test
+
+      # Each TLS feature set on its own, once; the PostgREST version does not
+      # matter here.
+      - name: Run TLS tests with each feature set
+        if: matrix.postgrest == 'v14.18'
+        run: |
+          cargo test --no-default-features --test tls
+          cargo test --no-default-features --features native-tls --test tls
 
   wasm:
     name: Wasm (PostgREST v14.18)
