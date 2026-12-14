@@ -10,7 +10,7 @@
 
 mod common;
 
-use common::{REST_URL, api_error};
+use common::{REST_URL, RLS_TESTER_JWT, api_error};
 use postgrest::Postgrest;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen_test::wasm_bindgen_test;
@@ -101,4 +101,37 @@ async fn unreachable_server_is_a_request_error() {
         matches!(result, Err(postgrest::Error::Request(_))),
         "{result:?}"
     );
+}
+
+/// reqwest's client has no timeout on wasm32; `Postgrest::timeout` works.
+#[wasm_bindgen_test]
+async fn a_slow_call_times_out() {
+    let result = Postgrest::new(REST_URL)
+        .timeout(std::time::Duration::from_millis(200))
+        .rpc("sleep", &serde_json::json!({"seconds": 2}))
+        .execute::<serde_json::Value>()
+        .await;
+
+    assert!(
+        matches!(&result, Err(postgrest::Error::Request(error)) if error.is_timeout()),
+        "{result:?}"
+    );
+}
+
+/// The callback and its future need not be `Send` on wasm32.
+#[wasm_bindgen_test]
+async fn the_access_token_callback_sets_the_role() {
+    let not_send = std::rc::Rc::new(RLS_TESTER_JWT);
+    let client = Postgrest::new(REST_URL).access_token(move || {
+        let token = not_send.clone();
+        async move { Ok::<_, std::convert::Infallible>(*token) }
+    });
+
+    let users = api_error(
+        client
+            .from("users")
+            .execute::<Vec<serde_json::Value>>()
+            .await,
+    );
+    assert_eq!(users.code.as_deref(), Some("42501"), "{users:?}");
 }

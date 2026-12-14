@@ -3,6 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     sync::Arc,
+    time::Duration,
 };
 
 use serde::{
@@ -11,7 +12,7 @@ use serde::{
 };
 use serde_json::{Map, Value};
 
-use crate::{Decoder, Error, Response, filter::push_quoted};
+use crate::{Decoder, Error, Response, access_token::AccessToken, filter::push_quoted};
 use reqwest::{
     Client, Method, RequestBuilder,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -96,6 +97,11 @@ pub struct Builder {
     head: bool,
     /// Set by `Postgrest::rpc`.
     rpc: bool,
+    /// The callback of `Postgrest::access_token`, until `auth` sets a token
+    /// for this request.
+    pub(crate) access_token: Option<AccessToken>,
+    /// The timeout of `Postgrest::timeout`.
+    pub(crate) timeout: Option<Duration>,
     // sharing a client is a good idea, performance wise
     // the client has to live at least as much as the builder
     client: Client,
@@ -405,6 +411,8 @@ impl Builder {
             maybe_single: false,
             head: false,
             rpc: false,
+            access_token: None,
+            timeout: None,
             client,
         };
         builder
@@ -433,8 +441,15 @@ impl Builder {
     where
         T: AsRef<str>,
     {
+        // A token for this request takes precedence over the callback of
+        // `Postgrest::access_token`.
+        self.access_token = None;
+        self.with_token(token.as_ref())
+    }
+
+    fn with_token(mut self, token: &str) -> Self {
         self.headers
-            .insert_secret("Authorization", &format!("Bearer {}", token.as_ref()));
+            .insert_secret("Authorization", &format!("Bearer {token}"));
         self
     }
 
@@ -1423,7 +1438,23 @@ impl Builder {
     /// set a per-request timeout: see [`postgrest::reqwest`](crate::reqwest). Returns
     /// [`Error::Serialize`] if a typed body cannot be serialized, or is not
     /// a JSON object or array.
-    pub fn build(mut self) -> crate::Result<RequestBuilder> {
+    ///
+    /// `build` cannot call the async callback of
+    /// [`Postgrest::access_token`](crate::Postgrest::access_token): with a
+    /// callback, set the token with [`Builder::auth`], or `build` returns
+    /// [`Error::AccessToken`].
+    pub fn build(self) -> crate::Result<RequestBuilder> {
+        if self.access_token.is_some() {
+            return Err(Error::AccessToken(
+                "build() and into_http() cannot call the async access token callback; \
+                 set the token with auth()"
+                    .into(),
+            ));
+        }
+        self.build_request()
+    }
+
+    fn build_request(mut self) -> crate::Result<RequestBuilder> {
         let is_read = self.is_read();
         let mut body = self
             .body
@@ -1474,11 +1505,14 @@ impl Builder {
         } else {
             self.method
         };
-        let request = self
+        let mut request = self
             .client
             .request(method, self.url)
             .query(&self.queries)
             .body(body);
+        if let Some(timeout) = self.timeout {
+            request = request.timeout(timeout);
+        }
         Ok(self.headers.apply(request))
     }
 
@@ -1659,8 +1693,25 @@ impl Builder {
     /// non-success status code is not an error. Use [`Builder::execute`]
     /// or [`Builder::execute_raw`] to get PostgREST errors as
     /// [`Error::Api`].
-    pub async fn send(self) -> crate::Result<Response> {
-        let resp = self.build()?.send().await;
+    pub async fn send(mut self) -> crate::Result<Response> {
+        let Some(access_token) = self.access_token.take() else {
+            return self.send_once().await;
+        };
+        let renewal = self.clone();
+        let token = access_token.get().await?;
+        let resp = self.with_token(&token).send_once().await?;
+        if resp.status() != http::StatusCode::UNAUTHORIZED {
+            return Ok(resp);
+        }
+        // The server rejected the token: ask for a new one and send the
+        // request once more. The second answer is the result, whatever it
+        // is, so the renewal cannot loop.
+        let token = access_token.get().await?;
+        renewal.with_token(&token).send_once().await
+    }
+
+    async fn send_once(self) -> crate::Result<Response> {
+        let resp = self.build_request()?.send().await;
         resp.map(Response::new).map_err(Error::request)
     }
 }

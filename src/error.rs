@@ -20,6 +20,13 @@ pub enum Error {
     Serialize(Arc<serde_json::Error>),
     /// The response body could not be deserialized into the target type.
     Deserialize(serde_json::Error),
+    /// The callback of [`Postgrest::access_token`](crate::Postgrest::access_token)
+    /// failed, so the request was not sent. Also returned by
+    /// [`Builder::build`](crate::Builder::build) and
+    /// [`Builder::into_http`](crate::Builder::into_http), which cannot call
+    /// the async callback, for a request without
+    /// [`Builder::auth`](crate::Builder::auth).
+    AccessToken(Box<dyn std::error::Error + Send + Sync>),
 }
 
 /// An error response from PostgREST.
@@ -118,6 +125,7 @@ impl fmt::Display for Error {
             Error::Api(e) => e.fmt(f),
             Error::Serialize(e) => write!(f, "serialization error: {}", e),
             Error::Deserialize(e) => write!(f, "deserialization error: {}", e),
+            Error::AccessToken(e) => write!(f, "access token error: {}", e),
         }
     }
 }
@@ -129,6 +137,7 @@ impl std::error::Error for Error {
             Error::Api(e) => Some(e.as_ref()),
             Error::Serialize(e) => Some(e.as_ref()),
             Error::Deserialize(e) => Some(e),
+            Error::AccessToken(e) => Some(e.as_ref()),
         }
     }
 }

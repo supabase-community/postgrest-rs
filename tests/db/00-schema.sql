@@ -67,6 +67,12 @@ RETURNS text AS $$
   SELECT current_setting('request.headers', true)::json->>name;
 $$ LANGUAGE SQL STABLE;
 
+-- A slow call, for timeout tests
+CREATE FUNCTION public.sleep(seconds float)
+RETURNS void AS $$
+  SELECT pg_sleep(seconds);
+$$ LANGUAGE SQL VOLATILE;
+
 -- SECOND SCHEMA USERS
 CREATE TYPE personal.user_status AS ENUM ('ONLINE', 'OFFLINE');
 CREATE TABLE personal.users(

@@ -55,9 +55,20 @@ let countries: Vec<Country> = client
     .await?;
 ```
 
-To configure the HTTP client (timeouts, proxies, TLS), pass your own with
-`Postgrest::with_client(url, client)`. `postgrest::reqwest` is the reqwest
-version this crate uses.
+To get the user's JWT for each request, for example from a session that
+renews it, pass an async callback. After a `401`, the callback is asked once
+more for a new token:
+
+```rust
+let client = Postgrest::new("https://your.supabase.endpoint/rest/v1")
+    .insert_header("apikey", std::env::var("SUPABASE_ANON_KEY")?)
+    .access_token(|| async { session.access_token().await });
+```
+
+`.timeout(Duration::from_secs(10))` sets a timeout for every request, also on
+wasm32. For other HTTP client settings (proxies, TLS), pass your own client
+with `Postgrest::with_client(url, client)`. `postgrest::reqwest` is the
+reqwest version this crate uses.
 
 ### Building queries
 
