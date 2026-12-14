@@ -113,6 +113,67 @@ async fn auth_on_a_request_takes_precedence() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
+/// A token for the whole client, with `Postgrest::auth`: each request
+/// carries it, beside the API key.
+#[tokio::test]
+async fn auth_on_the_client_goes_with_each_request() {
+    let server = server_answering(200).await;
+    let client = Postgrest::new(server.uri())
+        .insert_header("apikey", "anon-key")
+        .auth("user-token");
+
+    client.from("users").execute::<Value>().await.unwrap();
+    client
+        .rpc("f", &json!({}))
+        .execute::<Value>()
+        .await
+        .unwrap();
+
+    for request in received(&server).await {
+        assert_eq!(authorization(&request), Some("Bearer user-token"));
+        assert_eq!(request.headers["apikey"], "anon-key");
+    }
+    // Without a callback, `build` and `into_http` can send the token.
+    let (request, _) = client.from("users").into_http().unwrap();
+    assert_eq!(request.headers()["authorization"], "Bearer user-token");
+}
+
+/// The later of `Postgrest::auth` and `Postgrest::access_token` wins, and
+/// `Builder::auth` on one request wins over both.
+#[tokio::test]
+async fn the_later_client_token_wins() {
+    let server = server_answering(200).await;
+    let (with_callback, calls) = counting_client(&server.uri());
+
+    with_callback
+        .clone()
+        .auth("value-token")
+        .from("users")
+        .execute::<Value>()
+        .await
+        .unwrap();
+    Postgrest::new(server.uri())
+        .auth("value-token")
+        .access_token(|| async { Ok::<_, Infallible>("callback-token") })
+        .from("users")
+        .execute::<Value>()
+        .await
+        .unwrap();
+    Postgrest::new(server.uri())
+        .auth("value-token")
+        .from("users")
+        .auth("request-token")
+        .execute::<Value>()
+        .await
+        .unwrap();
+
+    let requests = received(&server).await;
+    assert_eq!(authorization(&requests[0]), Some("Bearer value-token"));
+    assert_eq!(authorization(&requests[1]), Some("Bearer callback-token"));
+    assert_eq!(authorization(&requests[2]), Some("Bearer request-token"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
 /// A failure of the callback fails the request, which is not sent.
 #[tokio::test]
 async fn a_failing_callback_fails_the_request() {
@@ -226,6 +287,17 @@ async fn postgrest_runs_the_request_as_the_token_role() {
         Postgrest::new(REST_URL).access_token(|| async { Ok::<_, Infallible>(RLS_TESTER_JWT) });
 
     // `rls_tester` may read `rls_notes`, but not `users`.
+    let notes: postgrest::Result<Vec<Value>> = client.from("rls_notes").execute().await;
+    assert!(notes.is_ok(), "{notes:?}");
+    let users = api_error(client.from("users").execute::<Vec<Value>>().await);
+    assert_eq!(users.code.as_deref(), Some("42501"), "{users:?}");
+}
+
+/// Against PostgREST: a client with `auth` runs as the role of the token.
+#[tokio::test]
+async fn postgrest_runs_a_client_with_auth_as_the_token_role() {
+    let client = Postgrest::new(REST_URL).auth(RLS_TESTER_JWT);
+
     let notes: postgrest::Result<Vec<Value>> = client.from("rls_notes").execute().await;
     assert!(notes.is_ok(), "{notes:?}");
     let users = api_error(client.from("users").execute::<Vec<Value>>().await);

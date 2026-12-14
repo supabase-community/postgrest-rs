@@ -20,8 +20,9 @@ fn client() -> Postgrest {
 fn debug_hides_header_values() {
     let client = client();
     let builder = client.from("rls_notes").auth(RLS_TESTER_JWT);
+    let with_token = client.clone().auth(RLS_TESTER_JWT);
 
-    let debug = format!("{client:?} {builder:?} {client:#?} {builder:#?}");
+    let debug = format!("{client:?} {builder:?} {client:#?} {builder:#?} {with_token:?}");
 
     assert!(!debug.contains(API_KEY), "{debug}");
     assert!(!debug.contains(RLS_TESTER_JWT), "{debug}");

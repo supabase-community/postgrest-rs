@@ -454,7 +454,10 @@ impl Builder {
         self
     }
 
-    /// Authenticates the request with JWT.
+    /// Sends `token`, an access token (a JWT), with this request, in
+    /// `Authorization: Bearer <token>`. It takes precedence over the token
+    /// of [`Postgrest::auth`](crate::Postgrest::auth) and the callback of
+    /// [`Postgrest::access_token`](crate::Postgrest::access_token).
     ///
     /// If `token` is not a valid header value, [`Builder::execute`] returns
     /// an error.

@@ -161,6 +161,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the request is sent once more. `Builder::auth` on one
   request takes precedence
   ([#154](https://github.com/supabase-community/postgrest-rs/issues/154)).
+- `Postgrest::auth(token)`: an access token for every request of the
+  client, with the `Bearer` prefix added, as `Builder::auth` does for one
+  request. The later of `auth` and `access_token` wins.
 - Automatic retries, on by default, as in the other Supabase SDKs
   ([#153](https://github.com/supabase-community/postgrest-rs/issues/153)):
   a `GET` or `HEAD` request is sent again after a network failure or a
