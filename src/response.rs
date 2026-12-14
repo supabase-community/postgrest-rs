@@ -71,7 +71,8 @@ impl Response {
     }
 
     /// Reads the JSON body and deserializes it into `T`. An empty body
-    /// deserializes as JSON `null`.
+    /// deserializes as JSON `null`. The status code is not checked, so an
+    /// empty error body is `null` too.
     pub async fn json<T>(self) -> crate::Result<T>
     where
         T: DeserializeOwned,
