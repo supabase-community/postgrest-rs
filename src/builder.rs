@@ -9,7 +9,7 @@ use serde::{
     Serialize,
     de::{DeserializeOwned, IgnoredAny},
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::{Decoder, PostgrestError, Response, filter::push_quoted};
 use reqwest::{
@@ -1387,11 +1387,14 @@ impl Builder {
     /// Sends a function call as a read, unless a param cannot travel in the
     /// query string: then it stays a `POST`.
     fn read_rpc(&mut self) {
+        if !self.rpc {
+            return;
+        }
         let fits = match &self.body {
             Some(Ok(body)) => params_fit_query(body),
             _ => true,
         };
-        if self.rpc && fits {
+        if fits {
             self.method = Method::GET;
         }
     }
@@ -1632,8 +1635,7 @@ fn params_of(body: &str) -> Result<Vec<(String, String)>, PostgrestError> {
     if body.is_empty() {
         return Ok(Vec::new());
     }
-    let params: serde_json::Map<String, Value> =
-        serde_json::from_str(body).map_err(|error| PostgrestError::Serialize(Arc::new(error)))?;
+    let params = rpc_params(body).map_err(|error| PostgrestError::Serialize(Arc::new(error)))?;
     Ok(params
         .into_iter()
         .map(|(name, value)| match value {
@@ -1647,12 +1649,16 @@ fn params_of(body: &str) -> Result<Vec<(String, String)>, PostgrestError> {
 /// param, as the rpc spec defines it. A body that is not a JSON object
 /// fits, so that `build` reports its error.
 fn params_fit_query(body: &str) -> bool {
-    match serde_json::from_str::<serde_json::Map<String, Value>>(body) {
-        Ok(params) => params
+    rpc_params(body).map_or(true, |params| {
+        params
             .iter()
-            .all(|(name, value)| param_fits_query(name, value)),
-        Err(_) => true,
-    }
+            .all(|(name, value)| param_fits_query(name, value))
+    })
+}
+
+/// The params of a function call: its JSON body as an object.
+fn rpc_params(body: &str) -> serde_json::Result<Map<String, Value>> {
+    serde_json::from_str(body)
 }
 
 /// The names that PostgREST reads as options of the request.

@@ -719,7 +719,7 @@ async fn rpc_get_sends_the_params_in_the_query() {
 }
 
 /// The cases of the rpc spec where an argument cannot travel as a query
-/// param: the call is sent as the same POST as without `get()`.
+/// param: the call is sent as the same POST as without `get()` or `head()`.
 #[tokio::test]
 async fn rpc_get_falls_back_to_post() {
     use serde_json::json;
@@ -743,18 +743,15 @@ async fn rpc_get_falls_back_to_post() {
         json!({"a": "fts(english).cat"}),
         json!({"a": "like(any).{a*}"}),
     ];
+    let reads: [Modifier; 2] = [Builder::get, Builder::head];
     for params in cases {
-        let request = sent(|client| client.rpc("f", &params).get()).await;
-        assert_eq!(request.method.as_str(), "POST", "{params}");
-        assert_eq!(request.url.query(), None, "{params}");
-        assert_eq!(body(&request), params.to_string(), "{params}");
+        for read in reads {
+            let request = sent(|client| read(client.rpc("f", &params))).await;
+            assert_eq!(request.method.as_str(), "POST", "{params}");
+            assert_eq!(request.url.query(), None, "{params}");
+            assert_eq!(body(&request), params.to_string(), "{params}");
+        }
     }
-}
-
-#[tokio::test]
-async fn rpc_head_falls_back_to_post() {
-    let request = sent(|client| client.rpc("f", &serde_json::json!({"a": [1, 2]})).head()).await;
-    assert_eq!(request.method.as_str(), "POST");
 }
 
 #[tokio::test]
