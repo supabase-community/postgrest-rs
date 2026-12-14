@@ -768,3 +768,51 @@ async fn a_range_past_the_end() -> Result<(), Box<dyn Error>> {
     assert!(page_or_empty.is_empty());
     Ok(())
 }
+
+/// PostgREST sends a `numeric` as a JSON number. By default serde_json
+/// reads it as an `f64`, which drops digits. With its `arbitrary_precision`
+/// feature, which rust_decimal's `serde-with-arbitrary-precision` turns
+/// on, every digit stays. CI runs the tests once with that feature.
+#[tokio::test]
+async fn numeric_keeps_its_digits_with_arbitrary_precision() -> Result<(), Box<dyn Error>> {
+    let value: Value = Postgrest::new(REST_URL)
+        .rpc("precise_number", &json!({}))
+        .execute()
+        .await?;
+
+    let exact = "12345678901234567890.0123456789";
+    let reparsed = serde_json::from_str::<Value>(exact)?.to_string();
+    let arbitrary_precision = reparsed.as_str() == exact;
+    if arbitrary_precision {
+        assert_eq!(value.to_string(), exact);
+    } else {
+        assert!(value.is_f64(), "{value}");
+    }
+    Ok(())
+}
+
+/// The README's embed example: `!inner` keeps only the rows with a related
+/// row that passes the filter on `table.column`. Only `supabot` wrote in
+/// channel 2 (`tests/db/01-dummy-data.sql`); other tests write in channel 1.
+#[tokio::test]
+async fn an_inner_embed_filters_the_parent_rows() -> Result<(), Box<dyn Error>> {
+    let users: Vec<Value> = Postgrest::new(REST_URL)
+        .from("users")
+        .select("username, messages!inner(channel_id)")
+        .eq("messages.channel_id", "2")
+        .execute()
+        .await?;
+
+    let usernames: Vec<&str> = users
+        .iter()
+        .filter_map(|u| u["username"].as_str())
+        .collect();
+    assert_eq!(usernames, ["supabot"]);
+    assert!(
+        users[0]["messages"]
+            .as_array()
+            .is_some_and(|m| m.iter().all(|m| m["channel_id"] == 2)),
+        "{users:?}"
+    );
+    Ok(())
+}
