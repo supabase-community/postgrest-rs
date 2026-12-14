@@ -161,6 +161,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the request is sent once more. `Builder::auth` on one
   request takes precedence
   ([#154](https://github.com/supabase-community/postgrest-rs/issues/154)).
+- Automatic retries, on by default, as in the other Supabase SDKs
+  ([#153](https://github.com/supabase-community/postgrest-rs/issues/153)):
+  a `GET` or `HEAD` request is sent again after a network failure or a
+  `503` or `520`, at most 4 attempts in all, with a random wait (up to 1, 2
+  and 4 s) or the response's `Retry-After` (up to 30 s), and with
+  `X-Retry-Count`. Writes and `POST` function calls are never sent again.
+  `Postgrest::retry(false)` turns retries off, and `Builder::retry` sets
+  them for one request. Each attempt gets its own `timeout`.
 - `Postgrest::timeout(duration)`: a timeout for every request, also on
   wasm32, where reqwest's client has none
   ([#154](https://github.com/supabase-community/postgrest-rs/issues/154)).

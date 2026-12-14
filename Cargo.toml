@@ -25,6 +25,20 @@ http = "1"
 reqwest = { version = "0.13", default-features = false, features = ["query"] }
 serde = "1"
 serde_json = "1"
+# Reads the `Retry-After` dates of automatic retries.
+httpdate = "1"
+
+# The timer of the automatic retries. reqwest's native client runs on Tokio
+# already.
+[target.'cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))'.dependencies]
+tokio = { version = "1", default-features = false, features = ["time"] }
+
+# The timer and the random waits of the automatic retries where reqwest uses
+# `fetch`; its client there uses these crates already.
+[target.'cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
