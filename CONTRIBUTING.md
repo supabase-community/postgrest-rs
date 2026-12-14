@@ -64,8 +64,9 @@ next version, and groups them in the changelog as set in `release-plz.toml`:
 - `fix: ...` a bug fix (patch release).
 - A breaking change gets a `!` (`feat!: ...`) or a `BREAKING CHANGE:` footer.
   A move to a new major version of `reqwest` or `http` is breaking too: their
-  types are part of this crate's API, and cargo-semver-checks does not see
-  that change.
+  types are part of this crate's API. cargo-semver-checks does not see that
+  change, so the `semver` CI job fails a PR that makes it without a breaking
+  commit (`.github/scripts/check-breaking-deps.sh`).
 - `test:`, `ci:`, `refactor:` and `chore:` commits do not show up in the
   changelog.
 

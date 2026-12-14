@@ -108,9 +108,8 @@ pub use http;
 ///
 /// reqwest types appear only in escape hatches: [`Postgrest::with_client`],
 /// [`Builder::build`], [`Response::into_reqwest`] and
-/// [`RequestError::as_reqwest`]. They are part of this crate's API, as the
-/// `http` types are: a move to a new reqwest major version is a major release
-/// of this crate.
+/// [`RequestError::as_reqwest`]. A move to a new reqwest major version is a
+/// major release of this crate.
 pub use reqwest;
 use reqwest::Client;
 pub use response::Response;

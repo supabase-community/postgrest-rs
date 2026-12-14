@@ -50,16 +50,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The breaking-deps step reads the commit messages of the PR.
+          fetch-depth: 0
 
       # Compares this crate's public API with the last version on crates.io,
       # and fails if the change needs a bigger version bump than the one in
       # Cargo.toml. It does not see breaks that come from a dependency type
-      # in the API (like the reqwest 0.11 -> 0.13 bump) or from the MSRV. A
-      # new reqwest or http major version is a major release: mark that
-      # commit as breaking by hand (see CONTRIBUTING.md).
+      # in the API (like the reqwest 0.11 -> 0.13 bump) or from the MSRV.
       - uses: obi1kenobi/cargo-semver-checks-action@v2
         with:
           feature-group: all-features
+
+      # Covers the dependency types that cargo-semver-checks does not see.
+      - name: Check that a reqwest or http major bump is marked breaking
+        run: .github/scripts/check-breaking-deps.sh "${{ github.event.pull_request.base.sha }}"
 
   msrv:
     name: MSRV
