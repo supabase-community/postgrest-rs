@@ -7,7 +7,9 @@ repository = "https://github.com/supabase-community/postgrest-rs"
 readme = "README.md"
 license = "Apache-2.0 OR MIT"
 keywords = ["postgres", "postgrest", "rest", "api"]
-categories = ["development-tools"]
+categories = ["database", "api-bindings", "web-programming::http-client"]
+# Only what users need. The tests need a PostgREST server and stay in the repo.
+include = ["src/**", "examples/**", "README.md", "CHANGELOG.md", "LICENSE-*"]
 edition = "2024"
 rust-version = "1.85"
 
