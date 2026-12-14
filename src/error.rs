@@ -94,7 +94,10 @@ impl Error {
 
 impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "PostgREST returned {}", self.status)?;
+        write!(f, "PostgREST returned {}", self.status.as_u16())?;
+        if let Some(reason) = self.status.canonical_reason() {
+            write!(f, " {reason}")?;
+        }
         if let Some(code) = &self.code {
             write!(f, " ({})", code)?;
         }
@@ -220,6 +223,12 @@ mod tests {
         assert_eq!(err.message.as_deref(), Some("Invalid API key"));
         assert_eq!(err.details.as_deref(), Some(r#"{"a":1}"#));
         assert_eq!(err.hint, None);
+    }
+
+    #[test]
+    fn api_error_without_a_reason_phrase_shows_only_the_code() {
+        let err = ApiError::new(StatusCode::from_u16(599).unwrap(), "upstream down".into());
+        assert_eq!(err.to_string(), "PostgREST returned 599: upstream down");
     }
 
     #[test]
