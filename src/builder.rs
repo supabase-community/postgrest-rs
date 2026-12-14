@@ -9,6 +9,7 @@ use serde::{
     Serialize,
     de::{DeserializeOwned, IgnoredAny},
 };
+use serde_json::{Map, Value};
 
 use crate::{Decoder, PostgrestError, Response, filter::push_quoted};
 use reqwest::{
@@ -717,7 +718,9 @@ impl Builder {
     /// Sends a read as a `HEAD` request: the response has the headers of
     /// the read, such as the count of [`Builder::exact_count`], but no rows.
     /// An insert, upsert, update or delete is sent as it is. An RPC is sent
-    /// with its params in the query string, as with [`Builder::get`].
+    /// with its params in the query string, as with [`Builder::get`]; when a
+    /// param cannot travel there, the call stays a `POST`, and
+    /// [`Builder::execute`] does not read the rows it returns.
     ///
     /// The empty body reads as JSON `null`, so execute it as `()`, as in
     /// `execute_with_count::<()>()`: a `Vec<T>` fails to deserialize, and an
@@ -745,9 +748,7 @@ impl Builder {
     /// ```
     pub fn head(mut self) -> Self {
         self.head = true;
-        if self.rpc {
-            self.method = Method::GET;
-        }
+        self.read_rpc();
         self
     }
 
@@ -1353,15 +1354,20 @@ impl Builder {
     }
 
     /// Calls the function of [`Postgrest::rpc`](crate::Postgrest::rpc) with
-    /// `GET` instead of `POST`, for a `STABLE` or `IMMUTABLE` function: the
-    /// params go in the query string, so the response can be cached or
-    /// served by a read replica. Filters, [`Builder::head`] and the counts
-    /// apply to its result as to a table read. Has no effect on a table.
+    /// `GET` instead of `POST`, for a read-only call: the params go in the
+    /// query string, so the response can be cached or served by a read
+    /// replica. Filters, [`Builder::head`] and the counts apply to its result
+    /// as to a table read. Has no effect on a table.
     ///
-    /// The params must be a JSON object. Each param is sent as text: an
-    /// array as a PostgreSQL array literal such as `{"a","b"}`, an object as
-    /// JSON. A `null` param is left out, so the function's default applies;
-    /// executing a `GET` RPC whose params are not an object returns
+    /// The call stays the same `POST` as without `get()` when a param cannot
+    /// travel in the query string: a `null`, array or object value; a name
+    /// that PostgREST reads as an option (`select`, `columns`, `on_conflict`,
+    /// `order`, `limit`, `offset`, `and`, `or`) or that has a `.`; or a value
+    /// that starts like a filter, such as `eq.x` or `not.x`. See the
+    /// [rpc spec](https://github.com/supabase/sdk/blob/main/packages/capability-matrix/specs/database/query/rpc.md).
+    ///
+    /// The params must be a JSON object: executing a `GET` RPC whose params
+    /// are not an object returns
     /// [`PostgrestError::Serialize`](crate::PostgrestError::Serialize).
     ///
     /// # Example
@@ -1376,10 +1382,23 @@ impl Builder {
     ///     .get();
     /// ```
     pub fn get(mut self) -> Self {
-        if self.rpc {
+        self.read_rpc();
+        self
+    }
+
+    /// Sends a function call as a read, unless a param cannot travel in the
+    /// query string: then it stays a `POST`.
+    fn read_rpc(&mut self) {
+        if !self.rpc {
+            return;
+        }
+        let fits = match &self.body {
+            Some(Ok(body)) => params_fit_query(body),
+            _ => true,
+        };
+        if fits {
             self.method = Method::GET;
         }
-        self
     }
 
     /// Builds the PostgREST request.
@@ -1598,7 +1617,14 @@ impl Builder {
 
     /// How to read the response to this request.
     fn decoder(&self) -> Decoder {
-        Decoder::new(self.maybe_single, self.is_read())
+        let decoder = Decoder::new(self.maybe_single, self.is_read());
+        // A function call with `head()` may have fallen back to a `POST`,
+        // which returns its rows: they are not read.
+        if self.head && self.rpc {
+            decoder.without_rows()
+        } else {
+            decoder
+        }
     }
 
     /// Sends the PostgREST request and returns the response as it is: a
@@ -1612,49 +1638,102 @@ impl Builder {
 }
 
 /// The query params of a `GET` RPC: each param of the JSON object `body`
-/// as text, without the `null` ones.
+/// as text. [`params_fit_query`] has kept out the params that cannot travel
+/// this way.
 fn params_of(body: &str) -> Result<Vec<(String, String)>, PostgrestError> {
-    use serde_json::Value;
     if body.is_empty() {
         return Ok(Vec::new());
     }
-    let params: serde_json::Map<String, Value> =
-        serde_json::from_str(body).map_err(|error| PostgrestError::Serialize(Arc::new(error)))?;
+    let params = rpc_params(body).map_err(|error| PostgrestError::Serialize(Arc::new(error)))?;
     Ok(params
         .into_iter()
-        .filter(|(_, value)| !value.is_null())
-        .map(|(name, value)| {
-            let value = match value {
-                Value::String(text) => text,
-                Value::Array(items) => {
-                    let mut array = String::new();
-                    push_array(&mut array, items);
-                    array
-                }
-                other => other.to_string(),
-            };
-            (name, value)
+        .map(|(name, value)| match value {
+            Value::String(text) => (name, text),
+            other => (name, other.to_string()),
         })
         .collect())
 }
 
-/// Writes `items` as a PostgreSQL array literal: inner arrays nest, `null`
-/// is `NULL` and any other item is quoted.
-fn push_array(out: &mut String, items: Vec<serde_json::Value>) {
-    use serde_json::Value;
-    out.push('{');
-    for (i, item) in items.into_iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        match item {
-            Value::Null => out.push_str("NULL"),
-            Value::Array(items) => push_array(out, items),
-            Value::String(text) => push_quoted(out, &text),
-            other => push_quoted(out, &other.to_string()),
-        }
+/// Whether every param of the JSON object `body` can travel as a query
+/// param, as the rpc spec defines it. A body that is not a JSON object
+/// fits, so that `build` reports its error.
+fn params_fit_query(body: &str) -> bool {
+    rpc_params(body).map_or(true, |params| {
+        params
+            .iter()
+            .all(|(name, value)| param_fits_query(name, value))
+    })
+}
+
+/// The params of a function call: its JSON body as an object.
+fn rpc_params(body: &str) -> serde_json::Result<Map<String, Value>> {
+    serde_json::from_str(body)
+}
+
+/// The names that PostgREST reads as options of the request.
+const RESERVED_PARAMS: [&str; 8] = [
+    "select",
+    "columns",
+    "on_conflict",
+    "order",
+    "limit",
+    "offset",
+    "and",
+    "or",
+];
+
+fn param_fits_query(name: &str, value: &Value) -> bool {
+    if RESERVED_PARAMS.contains(&name) || name.contains('.') {
+        return false;
     }
-    out.push('}');
+    match value {
+        Value::Null | Value::Array(_) | Value::Object(_) => false,
+        Value::String(text) => !starts_like_a_filter(text),
+        Value::Bool(_) | Value::Number(_) => true,
+    }
+}
+
+/// The operators that PostgREST reads at the start of a query param value.
+const FILTER_OPERATORS: [&str; 25] = [
+    "eq",
+    "neq",
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "like",
+    "ilike",
+    "match",
+    "imatch",
+    "cs",
+    "cd",
+    "ov",
+    "sl",
+    "sr",
+    "nxl",
+    "nxr",
+    "adj",
+    "in",
+    "is",
+    "isdistinct",
+    "fts",
+    "plfts",
+    "phfts",
+    "wfts",
+];
+
+/// Whether PostgREST would read `value` as a filter: `not.`, or an operator
+/// with an optional `(modifier)`, then a `.`.
+fn starts_like_a_filter(value: &str) -> bool {
+    let Some((head, _)) = value.split_once('.') else {
+        return false;
+    };
+    let operator = match head.split_once('(') {
+        Some((operator, modifier)) if modifier.ends_with(')') => operator,
+        Some(_) => return false,
+        None => head,
+    };
+    head == "not" || FILTER_OPERATORS.contains(&operator)
 }
 
 #[cfg(test)]

@@ -708,11 +708,10 @@ async fn rpc_get_sends_the_params_in_the_query() {
             .rpc(
                 "users_with_status",
                 &serde_json::json!({
-                    "statuses": ["ONLINE", "a,b"],
                     "name": "a,b",
                     "limit_to": 3,
-                    "unset": null,
-                    "grid": [[1, null], [3, 4]],
+                    "active": true,
+                    "equal": "equal.x",
                 }),
             )
             .get()
@@ -726,12 +725,48 @@ async fn rpc_get_sends_the_params_in_the_query() {
         &request,
         &[
             ("username", "eq.supabot"),
-            ("grid", r#"{{"1",NULL},{"3","4"}}"#),
+            ("active", "true"),
+            ("equal", "equal.x"),
             ("limit_to", "3"),
             ("name", "a,b"),
-            ("statuses", r#"{"ONLINE","a,b"}"#),
         ],
     );
+}
+
+/// The cases of the rpc spec where an argument cannot travel as a query
+/// param: the call is sent as the same POST as without `get()` or `head()`.
+#[tokio::test]
+async fn rpc_get_falls_back_to_post() {
+    use serde_json::json;
+    let cases = [
+        json!({"select": "a"}),
+        json!({"columns": "a"}),
+        json!({"on_conflict": "a"}),
+        json!({"order": "a"}),
+        json!({"limit": 1}),
+        json!({"offset": 1}),
+        json!({"and": "a"}),
+        json!({"or": "a"}),
+        json!({"a.b": 1}),
+        json!({"a": null}),
+        json!({"a": [1, 2]}),
+        json!({"a": {"b": 1}}),
+        json!({"a": "eq.x"}),
+        json!({"a": "not.available"}),
+        json!({"a": "in.(1,2)"}),
+        json!({"a": "isdistinct.x"}),
+        json!({"a": "fts(english).cat"}),
+        json!({"a": "like(any).{a*}"}),
+    ];
+    let reads: [Modifier; 2] = [Builder::get, Builder::head];
+    for params in cases {
+        for read in reads {
+            let request = sent(|client| read(client.rpc("f", &params))).await;
+            assert_eq!(request.method.as_str(), "POST", "{params}");
+            assert_eq!(request.url.query(), None, "{params}");
+            assert_eq!(body(&request), params.to_string(), "{params}");
+        }
+    }
 }
 
 #[tokio::test]

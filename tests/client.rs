@@ -535,7 +535,8 @@ async fn rpc_with_get_takes_filters_and_counts() -> Result<(), Box<dyn Error>> {
     let (users, total): (Value, _) = client
         .rpc(
             "users_with_status",
-            &json!({"statuses": ["ONLINE", "OFFLINE"]}),
+            // An array literal as text: a JSON array would make it a POST.
+            &json!({"statuses": "{ONLINE,OFFLINE}"}),
         )
         .get()
         .select("username")
@@ -566,5 +567,55 @@ async fn not_negates_a_filter() -> Result<(), Box<dyn Error>> {
         rows.iter().all(|row| row["username"] != "supabot"),
         "{rows:?}"
     );
+    Ok(())
+}
+
+/// Over `GET`, PostgREST reads `eq.supabot` as a filter and the argument is
+/// lost (404, `PGRST202`), so the call falls back to `POST`.
+#[tokio::test]
+async fn rpc_get_with_a_filter_like_argument_falls_back_to_post() -> Result<(), Box<dyn Error>> {
+    let status: Option<String> = Postgrest::new(REST_URL)
+        .rpc("get_status", &json!({"name_param": "eq.supabot"}))
+        .get()
+        .execute()
+        .await?;
+    assert_eq!(status, None);
+    Ok(())
+}
+
+/// A query param cannot carry `null`, so the call falls back to `POST`.
+#[tokio::test]
+async fn rpc_get_with_a_null_argument_falls_back_to_post() -> Result<(), Box<dyn Error>> {
+    let status: Option<String> = Postgrest::new(REST_URL)
+        .rpc("get_status", &json!({"name_param": null}))
+        .get()
+        .execute()
+        .await?;
+    assert_eq!(status, None);
+    Ok(())
+}
+
+/// An array argument makes the call a `POST`, but `head()` still returns
+/// only the count.
+#[tokio::test]
+async fn rpc_head_that_falls_back_to_post_returns_only_the_count() -> Result<(), Box<dyn Error>> {
+    let client = Postgrest::new(REST_URL);
+    let ((), online) = client
+        .from("users")
+        .eq("status", "ONLINE")
+        .exact_count()
+        .head()
+        .execute_with_count()
+        .await?;
+
+    let ((), total) = client
+        .rpc("users_with_status", &json!({"statuses": ["ONLINE"]}))
+        .exact_count()
+        .head()
+        .execute_with_count()
+        .await?;
+
+    assert!(online.is_some());
+    assert_eq!(total, online);
     Ok(())
 }

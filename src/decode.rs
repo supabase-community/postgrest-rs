@@ -17,6 +17,9 @@ use crate::{ApiError, PostgrestError};
 #[derive(Clone, Debug)]
 pub struct Decoder {
     shape: Shape,
+    /// Set by `head()` on a function call: read the body of a success as
+    /// empty, also when the call was sent as a `POST`.
+    without_rows: bool,
 }
 
 /// What the body of a successful response holds.
@@ -37,7 +40,16 @@ impl Decoder {
             (true, true) => Shape::MaybeSingleRead,
             (true, false) => Shape::MaybeSingleWrite,
         };
-        Decoder { shape }
+        Decoder {
+            shape,
+            without_rows: false,
+        }
+    }
+
+    /// Reads the body of a success as empty, as for a `HEAD` request.
+    pub(crate) fn without_rows(mut self) -> Self {
+        self.without_rows = true;
+        self
     }
 
     /// Deserializes the JSON body of `response` into `T`, as
@@ -83,6 +95,7 @@ impl Decoder {
             }
             return Err(PostgrestError::Api(Box::new(error)));
         }
+        let body = if self.without_rows { &[][..] } else { body };
         let rows = match self.shape {
             Shape::MaybeSingleRead => at_most_one(body)?,
             Shape::Json | Shape::MaybeSingleWrite => from_json(body)?,
@@ -165,7 +178,10 @@ mod tests {
         response.body(body.to_owned()).unwrap()
     }
 
-    const TABLE: Decoder = Decoder { shape: Shape::Json };
+    const TABLE: Decoder = Decoder {
+        shape: Shape::Json,
+        without_rows: false,
+    };
 
     #[test]
     fn decodes_json_rows() {
