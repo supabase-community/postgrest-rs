@@ -83,6 +83,7 @@ async fn insert_and_update() -> Result<(), Box<dyn std::error::Error>> {
             channel_id: 1,
             username: "kiwicopple",
         }])
+        .select("*")
         .execute()
         .await?;
     assert_eq!(inserted.len(), 1);
@@ -92,6 +93,7 @@ async fn insert_and_update() -> Result<(), Box<dyn std::error::Error>> {
         .from("messages")
         .eq("id", inserted[0].id.to_string())
         .update(&serde_json::json!({ "message": "serde message updated" }))
+        .select("*")
         .execute()
         .await?;
     assert_eq!(updated[0].message, "serde message updated");
@@ -156,10 +158,39 @@ async fn maybe_single_update_with_no_row_is_none() -> Result<(), PostgrestError>
         .from("messages")
         .eq("id", "-1")
         .update(&serde_json::json!({"message": "never written"}))
+        .select("*")
         .maybe_single()
         .execute()
         .await?;
     assert!(message.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn maybe_single_update_with_select_returns_the_row() -> Result<(), Box<dyn std::error::Error>>
+{
+    let client = Postgrest::new(REST_URL);
+    let text = "maybe_single update";
+    let row = NewMessage {
+        message: text,
+        channel_id: 1,
+        username: "supabot",
+    };
+    let clean_up = || client.from("messages").eq("message", text).delete();
+    clean_up().execute::<()>().await?;
+    client.from("messages").insert(&row).execute::<()>().await?;
+
+    let updated: Option<Message> = client
+        .from("messages")
+        .eq("message", text)
+        .update(&serde_json::json!({"channel_id": 2}))
+        .select("*")
+        .maybe_single()
+        .execute()
+        .await?;
+    clean_up().execute::<()>().await?;
+
+    assert_eq!(updated.map(|m| m.message).as_deref(), Some(text));
     Ok(())
 }
 
@@ -173,11 +204,11 @@ async fn maybe_single_delete_of_many_rows_rolls_back() -> Result<(), Box<dyn std
         username: "supabot",
     };
     let clean_up = || client.from("messages").eq("message", text).delete();
-    let _: Vec<Message> = clean_up().execute().await?;
-    let _: Vec<Message> = client
+    clean_up().execute::<()>().await?;
+    client
         .from("messages")
         .insert(&[&row, &row])
-        .execute()
+        .execute::<()>()
         .await?;
 
     let result = client
@@ -197,6 +228,6 @@ async fn maybe_single_delete_of_many_rows_rolls_back() -> Result<(), Box<dyn std
         .await?;
     assert_eq!(left.len(), 2);
 
-    let _: Vec<Message> = clean_up().execute().await?;
+    clean_up().execute::<()>().await?;
     Ok(())
 }

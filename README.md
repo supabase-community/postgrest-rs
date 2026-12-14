@@ -78,6 +78,7 @@ struct NewCountry<'a> {
 let inserted: Vec<Country> = client
     .from("countries")
     .insert(&[NewCountry { name: "Germany" }])
+    .select("*") // A write returns rows only with `select`.
     .execute()
     .await?;
 
@@ -85,6 +86,7 @@ let updated: Vec<Country> = client
     .from("countries")
     .eq("name", "Germany")
     .update(&serde_json::json!({ "name": "Deutschland" }))
+    .select("*")
     .execute()
     .await?;
 ```

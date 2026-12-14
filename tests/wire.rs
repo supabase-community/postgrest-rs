@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use postgrest::{Builder, ExplainOptions, OrderOptions, PlanFormat, Postgrest, PostgrestError};
+use postgrest::{
+    Builder, ExplainOptions, OrderOptions, PlanFormat, Postgrest, PostgrestError, Returning,
+};
 use reqwest::{Client, header::HeaderMap};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::any};
 
@@ -250,7 +252,7 @@ async fn insert_posts_the_body() {
 
     assert_eq!(request.method.as_str(), "POST");
     assert_eq!(header(&request, "content-type"), Some("application/json"));
-    assert_eq!(header(&request, "prefer"), Some("return=representation"));
+    assert_eq!(header(&request, "prefer"), None);
     assert_eq!(body(&request), r#"{"id":1}"#);
 }
 
@@ -268,7 +270,7 @@ async fn upsert_merges_duplicates_on_conflict() {
     assert_eq!(header(&request, "content-type"), Some("application/json"));
     assert_eq!(
         header(&request, "prefer"),
-        Some("return=representation,resolution=merge-duplicates")
+        Some("resolution=merge-duplicates")
     );
     assert_query(&request, &[("on_conflict", "id")]);
     assert_eq!(body(&request), r#"{"id":1}"#);
@@ -280,7 +282,7 @@ async fn update_patches_the_body() {
 
     assert_eq!(request.method.as_str(), "PATCH");
     assert_eq!(header(&request, "content-type"), Some("application/json"));
-    assert_eq!(header(&request, "prefer"), Some("return=representation"));
+    assert_eq!(header(&request, "prefer"), None);
     assert_query(&request, &[("id", "eq.1")]);
     assert_eq!(body(&request), r#"{"a":2}"#);
 }
@@ -290,9 +292,33 @@ async fn delete_sends_a_delete() {
     let request = sent(|client| client.from("users").eq("id", "1").delete()).await;
 
     assert_eq!(request.method.as_str(), "DELETE");
-    assert_eq!(header(&request, "prefer"), Some("return=representation"));
+    assert_eq!(header(&request, "prefer"), None);
     assert_query(&request, &[("id", "eq.1")]);
     assert_eq!(body(&request), "");
+}
+
+#[tokio::test]
+async fn select_on_a_write_asks_for_the_rows() {
+    let after = sent(|client| client.from("users").insert_raw("{}").select("id")).await;
+    let before = sent(|client| client.from("users").select("id").insert_raw("{}")).await;
+    for request in [after, before] {
+        assert_eq!(header(&request, "prefer"), Some("return=representation"));
+        assert_query(&request, &[("select", "id")]);
+    }
+}
+
+#[tokio::test]
+async fn returning_overrides_select() {
+    let request = sent(|client| {
+        client
+            .from("users")
+            .insert_raw("{}")
+            .select("*")
+            .returning(Returning::Minimal)
+    })
+    .await;
+
+    assert_eq!(header(&request, "prefer"), Some("return=minimal"));
 }
 
 #[tokio::test]
@@ -313,11 +339,11 @@ async fn count_methods_set_prefer_count() {
 
 #[tokio::test]
 async fn count_joins_the_other_prefer_parts() {
-    let request = sent(|client| client.from("users").insert_raw("{}").exact_count()).await;
+    let request = sent(|client| client.from("users").upsert_raw("{}").exact_count()).await;
 
     assert_eq!(
         header(&request, "prefer"),
-        Some("return=representation,count=exact")
+        Some("resolution=merge-duplicates,count=exact")
     );
 }
 
@@ -466,19 +492,19 @@ struct User {
 async fn json_bodies_are_serialized() {
     let user = NewUser { name: "ann" };
     type Make = fn(Builder, &NewUser) -> Builder;
-    let cases: [(&str, &str, Make); 3] = [
-        ("POST", "return=representation", Builder::insert::<NewUser>),
+    let cases: [(&str, Option<&str>, Make); 3] = [
+        ("POST", None, Builder::insert::<NewUser>),
         (
             "POST",
-            "return=representation,resolution=merge-duplicates",
+            Some("resolution=merge-duplicates"),
             Builder::upsert::<NewUser>,
         ),
-        ("PATCH", "return=representation", Builder::update::<NewUser>),
+        ("PATCH", None, Builder::update::<NewUser>),
     ];
     for (method, prefer, make) in cases {
         let request = sent(|client| make(client.from("users"), &user)).await;
         assert_eq!(request.method.as_str(), method);
-        assert_eq!(header(&request, "prefer"), Some(prefer));
+        assert_eq!(header(&request, "prefer"), prefer);
         assert_eq!(header(&request, "content-type"), Some("application/json"));
         assert_eq!(body(&request), r#"{"name":"ann"}"#);
     }

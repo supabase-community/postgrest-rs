@@ -51,6 +51,7 @@
 //! let inserted: Vec<User> = client
 //!     .from("users")
 //!     .insert(&[NewUser { username: "soedirgo" }])
+//!     .select("username,status")
 //!     .execute()
 //!     .await?;
 //! # Ok(())
