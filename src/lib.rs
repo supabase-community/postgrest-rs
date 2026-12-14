@@ -86,8 +86,10 @@
 //! - `native-tls`: TLS with the platform's library (OpenSSL,
 //!   Security.framework or SChannel).
 //!
-//! Without either, only `http` URLs work. For other reqwest features, see the
-//! [README][readme].
+//! With both, reqwest uses native-tls, so to use only native-tls, also set
+//! `default-features = false`. Without either, only `http` URLs work. On
+//! wasm32, `fetch` does TLS, and these features change nothing. For other
+//! reqwest features, see the [README][readme].
 //!
 //! Check out the [README][readme] for more info.
 //!

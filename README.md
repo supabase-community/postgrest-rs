@@ -181,14 +181,16 @@ Check out the [API docs](https://docs.rs/postgrest) for more info!
 | `rustls` | yes | TLS with rustls and the aws-lc-rs crypto provider. |
 | `native-tls` | no | TLS with the platform's library (OpenSSL, Security.framework or SChannel). |
 
-Without either, only `http` URLs work. To use `native-tls` only:
+With both, reqwest uses native-tls. Without either, only `http` URLs work. On
+wasm32, `fetch` does TLS, and these features change nothing. To use
+`native-tls` only, turn off the default:
 
 ```toml
 postgrest = { version = "2.0", default-features = false, features = ["native-tls"] }
 ```
 
-Other reqwest features, such as `http2`, `charset`, `native-tls-vendored` or
-`rustls-no-provider`, can be turned on in your own `Cargo.toml`. Cargo adds
+Other reqwest features, such as `http2`, `charset` or `native-tls-vendored`,
+can be turned on in your own `Cargo.toml`. Cargo adds
 them to the reqwest that this crate uses:
 
 ```toml
