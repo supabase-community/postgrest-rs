@@ -146,6 +146,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `http::Uri`. It works with an `access_token` callback, which `build()`
   and `into_http()` refuse
   ([#188](https://github.com/supabase-community/postgrest-rs/issues/188)).
+- The `explain()` docs name the error of a server without
+  `db-plan-enabled`: `406` with `PGRST107`
+  ([#190](https://github.com/supabase-community/postgrest-rs/issues/190)).
 - `Error::code()` returns the PostgreSQL or PostgREST error code, and the
   `codes` module names the common ones, such as `codes::UNIQUE_VIOLATION`
   and `codes::NOT_ONE_ROW`
