@@ -1111,7 +1111,10 @@ impl Builder {
     ///
     /// # Note
     ///
-    /// The server must have `db-plan-enabled` set to `true`.
+    /// The server must have `db-plan-enabled` set to `true`. Without it,
+    /// PostgREST answers `406` with the code `PGRST107` and the message
+    /// "None of these media types are available:
+    /// application/vnd.pgrst.plan+json; ...".
     ///
     /// # Example
     ///
@@ -1133,7 +1136,10 @@ impl Builder {
     ///
     /// # Note
     ///
-    /// The server must have `db-plan-enabled` set to `true`.
+    /// The server must have `db-plan-enabled` set to `true`. Without it,
+    /// PostgREST answers `406` with the code `PGRST107` and the message
+    /// "None of these media types are available:
+    /// application/vnd.pgrst.plan+json; ...".
     ///
     /// # Example
     ///
