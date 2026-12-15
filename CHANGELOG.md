@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0](https://github.com/supabase-community/postgrest-rs/compare/v1.6.0...v2.0.0) - 2026-12-15
+
 ### Breaking
 
 - reqwest is now 0.13 (was 0.11), and its types are no longer part of the
