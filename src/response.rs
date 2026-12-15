@@ -65,17 +65,15 @@ impl Response {
 
     /// Reads the body as text.
     pub async fn text(self) -> crate::Result<String> {
-        self.inner.text().await.map_err(Error::request)
+        let read_error = self.read_error();
+        self.inner.text().await.map_err(read_error)
     }
 
     /// Reads the body as bytes. This can copy the body; for the shared
     /// buffer, use [`Response::into_reqwest`] and its `bytes()`.
     pub async fn bytes(self) -> crate::Result<Vec<u8>> {
-        self.inner
-            .bytes()
-            .await
-            .map(Vec::from)
-            .map_err(Error::request)
+        let read_error = self.read_error();
+        self.inner.bytes().await.map(Vec::from).map_err(read_error)
     }
 
     /// Reads the JSON body and deserializes it into `T`. An empty body
@@ -85,7 +83,8 @@ impl Response {
     where
         T: DeserializeOwned,
     {
-        let bytes = self.inner.bytes().await.map_err(Error::request)?;
+        let read_error = self.read_error();
+        let bytes = self.inner.bytes().await.map_err(read_error)?;
         decode::from_json(&bytes)
     }
 
@@ -124,9 +123,16 @@ impl Response {
     /// cannot be read, it is empty, so the error keeps its status.
     async fn body(self) -> crate::Result<impl AsRef<[u8]>> {
         if self.is_success() {
-            return self.inner.bytes().await.map_err(Error::request);
+            let read_error = self.read_error();
+            return self.inner.bytes().await.map_err(read_error);
         }
         Ok(self.inner.text().await.unwrap_or_default().into())
+    }
+
+    /// The error of a failed body read, which counts the attempts.
+    fn read_error(&self) -> impl FnOnce(reqwest::Error) -> Error + use<> {
+        let attempts = self.attempts;
+        move |error| Error::request(error).after_attempts(attempts)
     }
 
     /// The underlying `reqwest` response. An escape hatch: see
