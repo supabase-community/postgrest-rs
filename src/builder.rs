@@ -818,9 +818,8 @@ impl Builder {
     /// param cannot travel there, the call stays a `POST`, and
     /// [`Builder::execute`] does not read the rows it returns.
     ///
-    /// The empty body reads as JSON `null`, so execute it as `()`, as in
-    /// `execute_with_count::<()>()`: a `Vec<T>` fails to deserialize, and an
-    /// `Option<T>` is always `None`.
+    /// The empty body has no rows: a `Vec<T>` is empty, an `Option<T>` is
+    /// `None`, and `()` ignores it.
     ///
     /// An error response has no body either, so its [`Error::Api`]
     /// has the status but no PostgREST code or message.
@@ -1000,7 +999,12 @@ impl Builder {
     /// Runs the request and rolls it back (`Prefer: tx=rollback`): the
     /// response is what the request would return, with the database's
     /// constraints, triggers and row level security applied, but nothing is
-    /// saved. Only this request is rolled back.
+    /// saved.
+    ///
+    /// Only this request is rolled back. The requests sent before it, for
+    /// example an upsert of the rows it refers to, are saved. To try several
+    /// changes and save none of them, make them in one request, such as one
+    /// [`Postgrest::rpc`](crate::Postgrest::rpc) call with `dry_run()`.
     ///
     /// The server must allow it with `db-tx-end = commit-allow-override`
     /// (or `rollback-allow-override`). PostgREST's default, `commit`, ignores
@@ -1683,9 +1687,10 @@ impl Builder {
     /// into `T`.
     ///
     /// Use `Vec<T>` for rows, `T` with [`Builder::single`], and `()` or
-    /// [`serde::de::IgnoredAny`] to ignore the body. An empty body
-    /// deserializes as JSON `null`: an insert, upsert, update or delete has
-    /// one unless you add [`Builder::select`], so read it as `()`.
+    /// [`serde::de::IgnoredAny`] to ignore the body. An empty body has no
+    /// rows: a `Vec<T>` is empty, an `Option<T>` is `None`, and any other
+    /// type reads it as JSON `null`. An insert, upsert,
+    /// update or delete has one unless you add [`Builder::select`].
     ///
     /// A typed body (from [`Builder::insert`], [`Builder::update`],
     /// [`Builder::upsert`] or [`Postgrest::rpc`](crate::Postgrest::rpc)) that

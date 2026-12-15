@@ -42,6 +42,8 @@ wasm-bindgen-futures = "0.4"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
+# For a test that an empty body still reads as a `RawValue`.
+serde_json = { version = "1", features = ["raw_value"] }
 
 # These do not build for wasm32; tests/wasm.rs uses none of them.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
