@@ -67,8 +67,8 @@ async fn insert_typed_body() {
         .unwrap();
     client
         .from("messages")
-        .eq("message", "sent from wasm")
         .delete()
+        .eq("message", "sent from wasm")
         .execute::<()>()
         .await
         .unwrap();
@@ -95,6 +95,7 @@ async fn unreachable_server_is_a_request_error() {
     // The request is retried, so the waits run on `setTimeout`.
     let result = Postgrest::new("http://localhost:59999")
         .from("users")
+        .select("*")
         .execute::<serde_json::Value>()
         .await;
 
@@ -151,6 +152,7 @@ async fn the_access_token_callback_sets_the_role() {
     let users = api_error(
         client
             .from("users")
+            .select("*")
             .execute::<Vec<serde_json::Value>>()
             .await,
     );

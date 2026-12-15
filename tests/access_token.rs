@@ -52,8 +52,18 @@ async fn the_token_goes_with_each_request_beside_the_api_key() {
     let server = server_answering(200).await;
     let (client, calls) = counting_client(&server.uri());
 
-    client.from("users").execute::<Value>().await.unwrap();
-    client.from("users").execute::<Value>().await.unwrap();
+    client
+        .from("users")
+        .select("*")
+        .execute::<Value>()
+        .await
+        .unwrap();
+    client
+        .from("users")
+        .select("*")
+        .execute::<Value>()
+        .await
+        .unwrap();
 
     let requests = received(&server).await;
     assert_eq!(authorization(&requests[0]), Some("Bearer t1"));
@@ -72,6 +82,7 @@ async fn the_token_replaces_the_client_authorization_header() {
     client
         .insert_header("Authorization", "Bearer anon-key")
         .from("users")
+        .select("*")
         .execute::<Value>()
         .await
         .unwrap();
@@ -92,6 +103,7 @@ async fn auth_on_a_request_takes_precedence() {
     client
         .from("users")
         .auth("request-token")
+        .select("*")
         .execute::<Value>()
         .await
         .unwrap();
@@ -112,13 +124,18 @@ async fn auth_on_the_client_goes_with_each_request() {
         .insert_header("apikey", "anon-key")
         .auth("user-token");
 
-    client.from("users").execute::<Value>().await.unwrap();
+    client
+        .from("users")
+        .select("*")
+        .execute::<Value>()
+        .await
+        .unwrap();
 
     let request = &received(&server).await[0];
     assert_eq!(authorization(request), Some("Bearer user-token"));
     assert_eq!(request.headers["apikey"], "anon-key");
     // Without a callback, `build` and `into_http` can send the token.
-    let (request, _) = client.from("users").into_http().unwrap();
+    let (request, _) = client.from("users").select("*").into_http().unwrap();
     assert_eq!(request.headers()["authorization"], "Bearer user-token");
 }
 
@@ -133,6 +150,7 @@ async fn the_later_client_token_wins() {
         .clone()
         .auth("value-token")
         .from("users")
+        .select("*")
         .execute::<Value>()
         .await
         .unwrap();
@@ -141,6 +159,7 @@ async fn the_later_client_token_wins() {
         .access_token(|| async { Ok::<_, Infallible>("callback-token") });
     later_callback
         .from("users")
+        .select("*")
         .execute::<Value>()
         .await
         .unwrap();
@@ -151,6 +170,7 @@ async fn the_later_client_token_wins() {
         client
             .from("users")
             .auth("request-token")
+            .select("*")
             .execute::<Value>()
             .await
             .unwrap();
@@ -171,7 +191,7 @@ async fn an_invalid_client_token_fails_the_request() {
     let server = server_answering(200).await;
     let client = Postgrest::new(server.uri()).auth("bad\ntoken");
 
-    let result = client.from("users").execute::<Value>().await;
+    let result = client.from("users").select("*").execute::<Value>().await;
     assert!(
         matches!(&result, Err(Error::Request(e)) if e.is_builder()),
         "{result:?}"
@@ -181,6 +201,7 @@ async fn an_invalid_client_token_fails_the_request() {
     client
         .from("users")
         .auth("good-token")
+        .select("*")
         .execute::<Value>()
         .await
         .unwrap();
@@ -197,7 +218,7 @@ async fn a_failing_callback_fails_the_request() {
     let client =
         Postgrest::new(server.uri()).access_token(|| async { Err::<String, _>("no session") });
 
-    let result = client.from("users").execute::<Value>().await;
+    let result = client.from("users").select("*").execute::<Value>().await;
 
     let Err(Error::AccessToken(error)) = result else {
         panic!("expected an access token error, got {result:?}");
@@ -241,7 +262,7 @@ async fn a_second_401_is_the_result() {
     let server = server_rejecting_tokens().await;
     let (client, calls) = counting_client(&server.uri());
 
-    let error = api_error(client.from("users").execute::<Value>().await);
+    let error = api_error(client.from("users").select("*").execute::<Value>().await);
 
     assert_eq!(error.status, 401);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -270,7 +291,7 @@ async fn send_renews_the_token_too() {
     let server = server_rejecting_tokens().await;
     let (client, calls) = counting_client(&server.uri());
 
-    let resp = client.from("users").send().await.unwrap();
+    let resp = client.from("users").select("*").send().await.unwrap();
 
     assert_eq!(resp.status(), 401);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -283,16 +304,28 @@ async fn build_and_into_http_need_auth_with_a_callback() {
     let (client, calls) = counting_client("http://localhost:1");
 
     assert!(matches!(
-        client.from("users").build(),
+        client.from("users").select("*").build(),
         Err(Error::AccessToken(_))
     ));
     assert!(matches!(
-        client.from("users").into_http(),
+        client.from("users").select("*").into_http(),
         Err(Error::AccessToken(_))
     ));
-    let (request, _) = client.from("users").auth("token").into_http().unwrap();
+    let (request, _) = client
+        .from("users")
+        .auth("token")
+        .select("*")
+        .into_http()
+        .unwrap();
     assert_eq!(request.headers()["authorization"], "Bearer token");
-    assert!(client.from("users").auth("token").build().is_ok());
+    assert!(
+        client
+            .from("users")
+            .auth("token")
+            .select("*")
+            .build()
+            .is_ok()
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
@@ -303,9 +336,15 @@ async fn postgrest_runs_the_request_as_the_token_role() {
         Postgrest::new(REST_URL).access_token(|| async { Ok::<_, Infallible>(RLS_TESTER_JWT) });
 
     // `rls_tester` may read `rls_notes`, but not `users`.
-    let notes: postgrest::Result<Vec<Value>> = client.from("rls_notes").execute().await;
+    let notes: postgrest::Result<Vec<Value>> = client.from("rls_notes").select("*").execute().await;
     assert!(notes.is_ok(), "{notes:?}");
-    let users = api_error(client.from("users").execute::<Vec<Value>>().await);
+    let users = api_error(
+        client
+            .from("users")
+            .select("*")
+            .execute::<Vec<Value>>()
+            .await,
+    );
     assert_eq!(users.code.as_deref(), Some("42501"), "{users:?}");
 }
 
@@ -314,9 +353,15 @@ async fn postgrest_runs_the_request_as_the_token_role() {
 async fn postgrest_runs_a_client_with_auth_as_the_token_role() {
     let client = Postgrest::new(REST_URL).auth(RLS_TESTER_JWT);
 
-    let notes: postgrest::Result<Vec<Value>> = client.from("rls_notes").execute().await;
+    let notes: postgrest::Result<Vec<Value>> = client.from("rls_notes").select("*").execute().await;
     assert!(notes.is_ok(), "{notes:?}");
-    let users = api_error(client.from("users").execute::<Vec<Value>>().await);
+    let users = api_error(
+        client
+            .from("users")
+            .select("*")
+            .execute::<Vec<Value>>()
+            .await,
+    );
     assert_eq!(users.code.as_deref(), Some("42501"), "{users:?}");
 }
 
@@ -336,7 +381,12 @@ async fn postgrest_401_renews_the_token() {
         }
     });
 
-    let notes: Vec<Value> = client.from("rls_notes").execute().await.unwrap();
+    let notes: Vec<Value> = client
+        .from("rls_notes")
+        .select("*")
+        .execute()
+        .await
+        .unwrap();
 
     assert!(notes.iter().all(|note| note.get("note").is_some()));
     assert_eq!(calls.load(Ordering::SeqCst), 2);

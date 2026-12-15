@@ -74,6 +74,7 @@ async fn redirect_to_https_is_returned_as_an_error() {
 
     let result = Postgrest::new(server.uri())
         .from("users")
+        .select("*")
         .execute::<Vec<Value>>()
         .await;
 
@@ -94,6 +95,7 @@ async fn redirect_within_the_origin_is_followed() {
 
     let rows: Vec<Value> = Postgrest::new(server.uri())
         .from("old")
+        .select("*")
         .execute()
         .await
         .expect("the redirect is followed");
@@ -107,6 +109,7 @@ async fn redirect_loop_within_the_origin_is_an_error() {
 
     let result = Postgrest::new(server.uri())
         .from("users")
+        .select("*")
         .execute::<Vec<Value>>()
         .await;
 

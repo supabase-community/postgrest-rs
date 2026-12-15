@@ -46,6 +46,7 @@ async fn a_503_is_retried_with_x_retry_count() {
 
     let rows: Vec<Value> = Postgrest::new(server.uri())
         .from("users")
+        .select("*")
         .execute()
         .await
         .unwrap();
@@ -82,6 +83,7 @@ async fn the_fourth_attempt_is_the_last() {
     let error = api_error(
         Postgrest::new(server.uri())
             .from("users")
+            .select("*")
             .execute::<Value>()
             .await,
     );
@@ -203,6 +205,7 @@ async fn a_500_is_not_retried() {
     let error = api_error(
         Postgrest::new(server.uri())
             .from("users")
+            .select("*")
             .execute::<Value>()
             .await,
     );
@@ -223,6 +226,7 @@ async fn a_retry_after_over_30_seconds_is_the_result() {
     let error = api_error(
         Postgrest::new(server.uri())
             .from("users")
+            .select("*")
             .execute::<Value>()
             .await,
     );
@@ -250,6 +254,7 @@ async fn a_timed_out_attempt_is_retried() {
 
     let rows: Vec<Value> = timing_out_each_attempt(&server.uri(), Duration::from_millis(200))
         .from("users")
+        .select("*")
         .execute()
         .await
         .unwrap();
@@ -269,7 +274,11 @@ async fn a_dropped_connection_is_retried() {
         listener.incoming().take(4).count()
     });
 
-    let result = Postgrest::new(url).from("users").execute::<Value>().await;
+    let result = Postgrest::new(url)
+        .from("users")
+        .select("*")
+        .execute::<Value>()
+        .await;
 
     assert!(matches!(result, Err(Error::Request(_))), "{result:?}");
     assert_eq!(accepted.join().unwrap(), 4);
@@ -284,7 +293,7 @@ async fn retry_switches_per_client_and_per_request() {
     let server = server_failing(1, unavailable()).await;
     let off = Postgrest::new(server.uri()).retry(false);
     assert_eq!(
-        api_error(off.from("users").execute::<Value>().await).status,
+        api_error(off.from("users").select("*").execute::<Value>().await).status,
         503
     );
     assert_eq!(received(&server).await.len(), 1);
@@ -293,6 +302,7 @@ async fn retry_switches_per_client_and_per_request() {
     let off = Postgrest::new(server.uri()).retry(false);
     off.from("users")
         .retry(true)
+        .select("*")
         .execute::<Value>()
         .await
         .unwrap();
@@ -300,7 +310,13 @@ async fn retry_switches_per_client_and_per_request() {
 
     let server = server_failing(1, unavailable()).await;
     let on = Postgrest::new(server.uri());
-    let error = api_error(on.from("users").retry(false).execute::<Value>().await);
+    let error = api_error(
+        on.from("users")
+            .retry(false)
+            .select("*")
+            .execute::<Value>()
+            .await,
+    );
     assert_eq!(error.status, 503);
     assert_eq!(received(&server).await.len(), 1);
 }
@@ -313,6 +329,7 @@ async fn send_retries_too() {
 
     let resp = Postgrest::new(server.uri())
         .from("users")
+        .select("*")
         .send()
         .await
         .unwrap();

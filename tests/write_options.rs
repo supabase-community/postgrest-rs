@@ -21,8 +21,8 @@ struct User {
 async fn delete_users(prefix: &str) -> postgrest::Result<()> {
     Postgrest::new(REST_URL)
         .from("users")
-        .like("username", format!("{prefix}%"))
         .delete()
+        .like("username", format!("{prefix}%"))
         .execute::<()>()
         .await
 }
@@ -70,11 +70,11 @@ async fn default_to_null_false_uses_column_defaults() -> postgrest::Result<()> {
     delete_users(prefix).await?;
     let mut users: Vec<User> = Postgrest::new(REST_URL)
         .from("users")
-        .select("username,status")
         .insert(&json!([
             {"username": format!("{prefix}1"), "status": "OFFLINE"},
             {"username": format!("{prefix}2")},
         ]))
+        .select("username,status")
         .default_to_null(false)
         .execute()
         .await?;
@@ -92,11 +92,11 @@ async fn keys_of_later_rows_are_written() -> postgrest::Result<()> {
     delete_users(prefix).await?;
     let mut users: Vec<User> = Postgrest::new(REST_URL)
         .from("users")
-        .select("username,status")
         .insert(&json!([
             {"username": format!("{prefix}1")},
             {"username": format!("{prefix}2"), "status": "OFFLINE"},
         ]))
+        .select("username,status")
         .execute()
         .await?;
     delete_users(prefix).await?;
@@ -154,16 +154,16 @@ async fn max_affected_rolls_back_a_larger_change() -> postgrest::Result<()> {
 
     let too_many = client
         .from("users")
-        .like("username", format!("{prefix}%"))
         .update(&json!({"status": "ONLINE"}))
+        .like("username", format!("{prefix}%"))
         .max_affected(1)
         .select("*")
         .execute::<Vec<User>>()
         .await;
     let enough: Vec<User> = client
         .from("users")
-        .like("username", format!("{prefix}%"))
         .delete()
+        .like("username", format!("{prefix}%"))
         .max_affected(2)
         .select("*")
         .execute()

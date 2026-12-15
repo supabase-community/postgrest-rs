@@ -7,7 +7,7 @@
 mod common;
 
 use common::{REST_URL, postgrest_major};
-use postgrest::{Builder, OrderOptions, Postgrest, TextSearchOptions};
+use postgrest::{Builder, OrderOptions, Postgrest, TextSearchOptions, phase::Select};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -28,7 +28,7 @@ const SEED_USERS: [&str; 5] = [
 
 /// The seed usernames that `filter` keeps, in order. Each assertion uses a
 /// value for which a swapped operator keeps other rows.
-async fn usernames(filter: impl FnOnce(Builder) -> Builder) -> Vec<String> {
+async fn usernames(filter: impl FnOnce(Builder<Select>) -> Builder<Select>) -> Vec<String> {
     let users = Postgrest::new(REST_URL)
         .from("users")
         .select("username")
@@ -94,7 +94,7 @@ struct Tagged {
 /// The names of the `tagged` rows that `filter` keeps, in order. Their tags
 /// are `{a,b}` (plain), `{"a,b"}` (comma), `{"work}"}` (brace) and
 /// `{"say \"hi\""}` (quote).
-async fn tagged(filter: impl FnOnce(Builder) -> Builder) -> Vec<String> {
+async fn tagged(filter: impl FnOnce(Builder<Select>) -> Builder<Select>) -> Vec<String> {
     let rows = Postgrest::new(REST_URL)
         .from("tagged")
         .select("name")
@@ -212,8 +212,8 @@ async fn is_distinct_keeps_null_and_other_values() -> postgrest::Result<()> {
     let prefix = "is-distinct-";
     client
         .from("users")
-        .like("username", format!("{prefix}%"))
         .delete()
+        .like("username", format!("{prefix}%"))
         .execute::<()>()
         .await?;
     client
@@ -236,8 +236,8 @@ async fn is_distinct_keeps_null_and_other_values() -> postgrest::Result<()> {
         .await?;
     client
         .from("users")
-        .like("username", format!("{prefix}%"))
         .delete()
+        .like("username", format!("{prefix}%"))
         .execute::<()>()
         .await?;
 
@@ -273,7 +273,7 @@ async fn referenced_or_filters_the_embedded_rows() {
 }
 
 /// The ids of the seed messages (1 and 2) that `filter` keeps, in order.
-async fn message_ids(filter: impl FnOnce(Builder) -> Builder) -> Vec<i64> {
+async fn message_ids(filter: impl FnOnce(Builder<Select>) -> Builder<Select>) -> Vec<i64> {
     #[derive(Deserialize)]
     struct Message {
         id: i64,

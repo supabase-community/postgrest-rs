@@ -9,7 +9,10 @@ mod common;
 use common::{REST_URL, RLS_TESTER_JWT, api_error};
 use std::error::Error;
 
-use postgrest::{Builder, Postgrest, codes};
+use postgrest::{
+    Builder, Postgrest, codes,
+    phase::{Operation, Select},
+};
 
 #[tokio::test]
 async fn row_level_security_violation() {
@@ -43,7 +46,7 @@ async fn unique_violation() {
 }
 
 /// A `single()` request that matches no row.
-fn single_with_no_rows() -> Builder {
+fn single_with_no_rows() -> Builder<Select> {
     Postgrest::new(REST_URL)
         .from("users")
         .select("username")
@@ -173,6 +176,7 @@ async fn connection_error_message_is_shown_once() {
     let error = Postgrest::new(format!("http://127.0.0.1:{port}"))
         .retry(false)
         .from("users")
+        .select("*")
         .execute::<serde_json::Value>()
         .await
         .unwrap_err();
@@ -188,7 +192,7 @@ async fn connection_error_message_is_shown_once() {
 }
 
 /// The error code of a failed `execute()`, through `Error::code`.
-async fn code_of(builder: Builder) -> String {
+async fn code_of<Op: Operation>(builder: Builder<Op>) -> String {
     let error = builder
         .execute::<serde_json::Value>()
         .await
@@ -218,10 +222,18 @@ async fn error_codes_name_the_common_failures() {
     let denied = client.from("users").auth(RLS_TESTER_JWT).select("username");
     assert_eq!(code_of(denied).await, codes::INSUFFICIENT_PRIVILEGE);
 
-    let none = client.from("users").eq("username", "nobody").single();
+    let none = client
+        .from("users")
+        .select("*")
+        .eq("username", "nobody")
+        .single();
     assert_eq!(code_of(none).await, codes::NOT_ONE_ROW);
 
-    let past_the_end = client.from("channels").range(100, 109).exact_count();
+    let past_the_end = client
+        .from("channels")
+        .select("*")
+        .range(100, 109)
+        .exact_count();
     assert_eq!(code_of(past_the_end).await, codes::RANGE_NOT_SATISFIABLE);
 }
 
@@ -231,6 +243,7 @@ async fn an_error_without_a_response_has_no_code() {
     let error = Postgrest::new("http://127.0.0.1:9")
         .from("users")
         .retry(false)
+        .select("*")
         .execute::<serde_json::Value>()
         .await
         .expect_err("nothing listens on port 9");

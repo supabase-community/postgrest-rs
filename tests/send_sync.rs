@@ -9,7 +9,8 @@ use std::future::Future;
 
 use postgrest::{
     ApiError, Builder, Decoder, Error, ExplainOptions, OrderOptions, PlanFormat, Postgrest,
-    RequestError, Response, Returning, TextSearchOptions,
+    QueryBuilder, RequestError, Response, Returning, TextSearchOptions,
+    phase::{Csv, Delete, Insert, Rpc, RpcGet, Select, Update, Upsert},
 };
 use serde::Deserialize;
 
@@ -34,7 +35,15 @@ where
 #[test]
 fn public_types_are_send_and_sync() {
     send_sync::<Postgrest>();
-    send_sync::<Builder>();
+    send_sync::<QueryBuilder>();
+    send_sync::<Builder<Select>>();
+    send_sync::<Builder<Insert>>();
+    send_sync::<Builder<Upsert>>();
+    send_sync::<Builder<Update>>();
+    send_sync::<Builder<Delete>>();
+    send_sync::<Builder<Rpc>>();
+    send_sync::<Builder<RpcGet>>();
+    send_sync::<Builder<Select, Csv>>();
     send_sync::<Response>();
     send_sync::<Decoder>();
     send_sync::<Error>();
@@ -49,10 +58,10 @@ fn public_types_are_send_and_sync() {
 
 #[test]
 fn builder_futures_are_send() {
-    send_future(|b: Builder| b.execute::<Vec<Row>>());
-    send_future(|b: Builder| b.execute_with_count::<Vec<Row>>());
-    send_future(|b: Builder| b.execute_raw());
-    send_future(|b: Builder| b.send());
+    send_future(|b: Builder<Select>| b.execute::<Vec<Row>>());
+    send_future(|b: Builder<Select>| b.execute_with_count::<Vec<Row>>());
+    send_future(|b: Builder<Select>| b.execute_raw());
+    send_future(|b: Builder<Select>| b.send());
 }
 
 #[test]

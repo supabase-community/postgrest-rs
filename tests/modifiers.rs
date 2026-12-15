@@ -49,8 +49,8 @@ async fn a_dry_run_returns_the_rows_and_writes_nothing() {
     let delete = || {
         client
             .from("users")
-            .eq("username", username)
             .delete()
+            .eq("username", username)
             .execute::<()>()
     };
     delete().await.unwrap();
