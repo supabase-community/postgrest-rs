@@ -76,6 +76,60 @@ async fn a_dry_run_returns_the_rows_and_writes_nothing() {
     assert!(stored.is_empty(), "the insert was committed: {stored:?}");
 }
 
+/// A dry run rolls back only its own request: a user saved by an earlier
+/// request stays, and the dry run's message, which needs that user, is
+/// not saved.
+#[tokio::test]
+async fn a_dry_run_keeps_the_earlier_requests() {
+    let client = Postgrest::new(REST_URL);
+    let username = "dry-run-parent";
+    let message = "dry-run-child";
+    let clean_up = || async {
+        let messages = client.from("messages").eq("message", message).delete();
+        messages.execute::<()>().await.unwrap();
+        let users = client.from("users").eq("username", username).delete();
+        users.execute::<()>().await.unwrap();
+    };
+    clean_up().await;
+
+    client
+        .from("users")
+        .insert(&json!({"username": username}))
+        .execute::<()>()
+        .await
+        .unwrap();
+    let rows: Vec<Value> = client
+        .from("messages")
+        .insert(&json!({"message": message, "username": username, "channel_id": 1}))
+        .select("message")
+        .dry_run()
+        .execute()
+        .await
+        .unwrap();
+    assert_eq!(rows, [json!({"message": message})]);
+
+    let users: Vec<Value> = client
+        .from("users")
+        .select("username")
+        .eq("username", username)
+        .execute()
+        .await
+        .unwrap();
+    let messages: Vec<Value> = client
+        .from("messages")
+        .select("message")
+        .eq("message", message)
+        .execute()
+        .await
+        .unwrap();
+    clean_up().await;
+    assert_eq!(users.len(), 1, "the earlier insert was rolled back");
+    assert!(
+        messages.is_empty(),
+        "the dry run was committed: {messages:?}"
+    );
+}
+
 /// `nulls=stripped` needs PostgREST 11.2; v10 answers `415`. CI runs v10,
 /// v14 and v16, so the major version is enough here.
 #[tokio::test]

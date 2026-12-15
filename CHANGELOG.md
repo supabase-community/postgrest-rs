@@ -159,6 +159,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `dry_run()` docs say that it rolls back only its own request, not the
+  requests sent before it
+  ([#191](https://github.com/supabase-community/postgrest-rs/issues/191)).
 - The `explain()` docs name the error of a server without
   `db-plan-enabled`: `406` with `PGRST107`
   ([#190](https://github.com/supabase-community/postgrest-rs/issues/190)).
