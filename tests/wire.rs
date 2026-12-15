@@ -79,30 +79,36 @@ async fn url_is_the_url_that_is_sent() {
     let server = server().await;
     let client = Postgrest::new(server.uri())
         .access_token(|| async { Ok::<_, std::convert::Infallible>("token") });
-    let queries = [
-        client
-            .from("users")
-            .select("username")
-            .eq("status", "ONLINE")
-            .range(0, 9),
-        client.from("users").select("*").maybe_single(),
-        client
-            .rpc("add", &serde_json::json!({"a": 1, "b": 2}))
-            .get(),
-    ];
-    for query in queries {
-        let url = query.url().expect("the URL builds");
-        query.send().await.expect("request is sent");
-        let requests = server.received_requests().await.expect("recording is on");
-        // wiremock records the host as `localhost`, so compare the rest.
-        let sent = &requests.last().expect("a request").url;
-        let sent = match sent.query() {
-            Some(query) => format!("{}?{query}", sent.path()),
-            None => sent.path().to_owned(),
-        };
-        assert_eq!(url.path_and_query().map(|p| p.as_str()), Some(&*sent));
-        assert!(url.to_string().starts_with(&server.uri()), "{url}");
-    }
+    let table = client
+        .from("users")
+        .select("username")
+        .eq("status", "ONLINE")
+        .range(0, 9);
+    assert_url_is_sent(&server, table).await;
+    let maybe_single = client.from("users").select("*").maybe_single();
+    assert_url_is_sent(&server, maybe_single).await;
+    let rpc = client
+        .rpc("add", &serde_json::json!({"a": 1, "b": 2}))
+        .get();
+    assert_url_is_sent(&server, rpc).await;
+}
+
+/// Sends `query` and checks that `url()` is the URL that was sent.
+async fn assert_url_is_sent<Op: postgrest::phase::Operation>(
+    server: &MockServer,
+    query: postgrest::Builder<Op>,
+) {
+    let url = query.url().expect("the URL builds");
+    query.send().await.expect("request is sent");
+    let requests = server.received_requests().await.expect("recording is on");
+    // wiremock records the host as `localhost`, so compare the rest.
+    let sent = &requests.last().expect("a request").url;
+    let sent = match sent.query() {
+        Some(query) => format!("{}?{query}", sent.path()),
+        None => sent.path().to_owned(),
+    };
+    assert_eq!(url.path_and_query().map(|p| p.as_str()), Some(&*sent));
+    assert!(url.to_string().starts_with(&server.uri()), "{url}");
 }
 
 /// A bad header or a write body that fails to serialize does not go in the
@@ -132,6 +138,7 @@ async fn response_json_does_not_read_an_empty_error_as_no_rows() {
     let server = server_responding(ResponseTemplate::new(500)).await;
     let response = Postgrest::new(server.uri())
         .from("users")
+        .select("*")
         .send()
         .await
         .expect("request is sent");

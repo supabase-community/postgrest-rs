@@ -109,6 +109,7 @@ async fn the_error_counts_the_attempts() {
         .await;
     let error = Postgrest::new(server.uri())
         .from("users")
+        .select("*")
         .execute::<Value>()
         .await
         .unwrap_err();
@@ -121,6 +122,7 @@ async fn an_error_without_retries_has_no_count() {
     let server = server_failing(10, unavailable()).await;
     let error = Postgrest::new(server.uri())
         .from("users")
+        .select("*")
         .retry(false)
         .execute::<Value>()
         .await
@@ -158,6 +160,7 @@ fn server_cutting_the_retried_body() -> String {
 async fn a_body_read_error_counts_the_attempts() {
     let error = Postgrest::new(server_cutting_the_retried_body())
         .from("users")
+        .select("*")
         .execute::<Value>()
         .await
         .unwrap_err();
@@ -169,7 +172,12 @@ async fn a_body_read_error_counts_the_attempts() {
 #[tokio::test]
 async fn a_raw_body_read_error_counts_the_attempts() {
     let client = Postgrest::new(server_cutting_the_retried_body());
-    let response = client.from("users").execute_raw().await.unwrap();
+    let response = client
+        .from("users")
+        .select("*")
+        .execute_raw()
+        .await
+        .unwrap();
     let error = response.text().await.unwrap_err();
     assert!(error.to_string().ends_with("(after 2 attempts)"), "{error}");
 }
