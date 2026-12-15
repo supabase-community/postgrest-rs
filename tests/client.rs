@@ -8,7 +8,7 @@ use std::error::Error;
 
 mod common;
 
-use common::REST_URL;
+use common::{REST_URL, postgrest_major};
 
 #[tokio::test]
 async fn basic_data() -> Result<(), Box<dyn Error>> {
@@ -247,6 +247,54 @@ async fn csv_response() -> Result<(), Box<dyn Error>> {
     let body = resp.text().await?;
     assert_eq!(body.trim(), "username\nkiwicopple");
 
+    Ok(())
+}
+
+/// In CSV, an embed is one cell of JSON. A spread embed (`...`, PostgREST
+/// 11 and later) gives its columns their own CSV columns. A to-many spread
+/// (checked on PostgREST 14) gives a cell with a JSON array.
+#[tokio::test]
+async fn csv_puts_an_embed_in_one_cell_and_a_spread_in_columns() -> Result<(), Box<dyn Error>> {
+    let csv = |table: &'static str, select: &'static str, column, value| async move {
+        Postgrest::new(REST_URL)
+            .from(table)
+            .select(select)
+            .eq(column, value)
+            .csv()
+            .execute_raw()
+            .await?
+            .text()
+            .await
+    };
+
+    let hello = |select| csv("messages", select, "message", "Hello World 👋");
+    let embed = hello("message,users(status)").await?;
+    let mut lines = embed.lines();
+    assert_eq!(lines.next(), Some("message,users"));
+    let row = lines.next().unwrap_or_default();
+    assert!(row.contains("status") && row.contains("ONLINE"), "{embed}");
+
+    let major = postgrest_major().await;
+    if major >= 11 {
+        let spread = hello("message,...users(status)").await?;
+        let mut lines = spread.lines();
+        assert_eq!(lines.next(), Some("message,status"));
+        let row = lines.next().unwrap_or_default();
+        assert!(row.ends_with(",ONLINE"), "{spread}");
+    }
+    if major >= 14 {
+        let to_many = csv(
+            "users",
+            "username,...messages(message)",
+            "username",
+            "supabot",
+        )
+        .await?;
+        let mut lines = to_many.lines();
+        assert_eq!(lines.next(), Some("username,message"));
+        let row = lines.next().unwrap_or_default();
+        assert!(row.starts_with(r#"supabot,"[""Hello World"#), "{to_many}");
+    }
     Ok(())
 }
 
