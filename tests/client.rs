@@ -546,6 +546,36 @@ async fn referenced_options_apply_to_the_embedded_rows() -> Result<(), Box<dyn E
     Ok(())
 }
 
+/// The `HEAD` response has no body, which reads as no rows.
+#[tokio::test]
+async fn head_with_count_reads_the_rows_as_an_empty_list() -> Result<(), Box<dyn Error>> {
+    let (rows, total): (Vec<Value>, _) = Postgrest::new(REST_URL)
+        .from("channels")
+        .select("*")
+        .exact_count()
+        .head()
+        .execute_with_count()
+        .await?;
+
+    assert!(rows.is_empty());
+    assert_eq!(total, Some(2));
+    Ok(())
+}
+
+/// Without `select`, a write returns no body, which reads as no rows.
+#[tokio::test]
+async fn a_write_without_select_reads_as_an_empty_list() -> Result<(), Box<dyn Error>> {
+    let rows: Vec<Value> = Postgrest::new(REST_URL)
+        .from("channels")
+        .delete()
+        .eq("id", "-1")
+        .execute()
+        .await?;
+
+    assert!(rows.is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn head_with_count_returns_only_the_count() -> Result<(), Box<dyn Error>> {
     let ((), total) = Postgrest::new(REST_URL)
