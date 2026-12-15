@@ -140,8 +140,9 @@ fn server_cutting_the_retried_body() -> String {
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
              content-length: 100\r\nconnection: close\r\n\r\n[",
         ];
-        for (stream, response) in listener.incoming().zip(responses) {
-            let mut stream = stream.unwrap();
+        // One accept per response, so the thread ends after the last one.
+        for response in responses {
+            let (mut stream, _) = listener.accept().unwrap();
             let _ = stream.read(&mut [0; 4096]);
             stream.write_all(response.as_bytes()).unwrap();
         }
