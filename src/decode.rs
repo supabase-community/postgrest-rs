@@ -256,7 +256,7 @@ impl<'de> Deserializer<'de> for NoRows {
 /// "Results contain 0 rows, ...").
 fn is_no_row(error: &ApiError) -> bool {
     error.status == StatusCode::NOT_ACCEPTABLE
-        && error.code.as_deref() == Some("PGRST116")
+        && error.code.as_deref() == Some(crate::codes::NOT_ONE_ROW)
         && error
             .details
             .as_deref()

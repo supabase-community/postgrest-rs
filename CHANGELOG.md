@@ -142,6 +142,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `explain()` docs name the error of a server without
+  `db-plan-enabled`: `406` with `PGRST107`
+  ([#190](https://github.com/supabase-community/postgrest-rs/issues/190)).
+- `Error::code()` returns the PostgreSQL or PostgREST error code, and the
+  `codes` module names the common ones, such as `codes::UNIQUE_VIOLATION`
+  and `codes::NOT_ONE_ROW`
+  ([#185](https://github.com/supabase-community/postgrest-rs/issues/185)):
+  `error.code() == Some(codes::UNIQUE_VIOLATION)`.
+- The docs of `range()` and `execute_with_count()` say that a range past
+  the end returns no rows, but with an exact count PostgREST rejects it
+  (`416`, `PGRST103`), and show how to read that as an empty page
+  ([#186](https://github.com/supabase-community/postgrest-rs/issues/186)).
+- The README covers writes without `select`, `maybe_single`, embeds with
+  `!inner` and a filter on them, pagination with a total, and exact
+  `numeric` values with serde_json's `arbitrary_precision`, which CI now
+  tests ([#187](https://github.com/supabase-community/postgrest-rs/issues/187)).
 - Typed requests and responses with serde: `insert`, `upsert`, `update` and
   `rpc` take any `Serialize` body, and `execute::<T>()` deserializes the
   result ([#35](https://github.com/supabase-community/postgrest-rs/issues/35),

@@ -111,6 +111,72 @@ let updated: Vec<Country> = client
     .await?;
 ```
 
+Without `select`, PostgREST returns no rows. Execute the write as `()`:
+
+```rust
+client
+    .from("countries")
+    .eq("name", "Deutschland")
+    .delete()
+    .execute::<()>()
+    .await?;
+```
+
+Finding one row: `.single()` fails unless exactly one row matches, and
+`.maybe_single()` returns `None` when no row matches:
+
+```rust
+let country: Option<Country> = client
+    .from("countries")
+    .eq("id", "1")
+    .maybe_single()
+    .execute()
+    .await?;
+```
+
+Reading related rows: name the related table in `select`. PostgREST joins
+it through the foreign key. `!inner` keeps only the rows that have a
+related row, and a filter on `table.column` filters on the related rows:
+
+```rust
+#[derive(Deserialize)]
+struct CountryWithCities {
+    name: String,
+    cities: Vec<City>, // a `City` struct with a `name` field
+}
+
+let countries: Vec<CountryWithCities> = client
+    .from("countries")
+    .select("name, cities!inner(name)")
+    .eq("cities.name", "Berlin") // only the countries with a city named Berlin
+    .execute()
+    .await?;
+```
+
+Paginating with the total number of rows: `range` picks the rows, and
+`exact_count` with `execute_with_count` returns the total. Past the last row,
+PostgREST answers `416 Range Not Satisfiable` when a count is asked for, so
+read that as an empty page:
+
+```rust
+use postgrest::{OrderOptions, http::StatusCode};
+
+let result = client
+    .from("countries")
+    .select("*")
+    .order("name", OrderOptions::default())
+    .range(page * 10, page * 10 + 9)
+    .exact_count()
+    .execute_with_count::<Vec<Country>>()
+    .await;
+let (countries, total) = match result {
+    Err(error) if error.api().map(|e| e.status) == Some(StatusCode::RANGE_NOT_SATISFIABLE) => {
+        (Vec::new(), None)
+    }
+    result => result?,
+};
+```
+
 Executing stored procedures:
 
 ```rust
@@ -150,6 +216,27 @@ let countries: Vec<Country> = client
     .select("*")
     .execute()
     .await?;
+```
+
+### Exact numbers
+
+PostgREST sends a `numeric` column as a JSON number. By default serde_json
+reads it as an `f64`, which loses digits: money needs an exact type. Turn on
+serde_json's `arbitrary_precision` feature, for example through
+[rust_decimal](https://docs.rs/rust_decimal)'s
+`serde-with-arbitrary-precision` feature, and read the column as a
+`Decimal`. The feature changes serde_json for the whole build; postgrest-rs
+works with it, and CI runs its tests with it on.
+
+```toml
+rust_decimal = { version = "1", features = ["serde-with-arbitrary-precision"] }
+```
+
+```rust
+#[derive(Deserialize)]
+struct Expense {
+    amount: rust_decimal::Decimal,
+}
 ```
 
 ### JSON strings and raw responses
@@ -193,6 +280,18 @@ let countries: Vec<Country> = decoder.decode(&response)?;
 `execute()` and `execute_raw()` return an error for a non-2xx response:
 `postgrest::Error::Api`, with PostgREST's `code`, `message`, `details` and
 `hint`. Use `send()` to get the response as it is, whatever its status.
+
+`error.code()` returns the PostgreSQL or PostgREST code, and
+`postgrest::codes` names the common ones:
+
+```rust
+use postgrest::codes;
+
+match client.from("users").insert(&user).execute::<()>().await {
+    Err(error) if error.code() == Some(codes::UNIQUE_VIOLATION) => println!("taken"),
+    result => result?,
+}
+```
 
 Check out the [API docs](https://docs.rs/postgrest) for more info!
 

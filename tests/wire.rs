@@ -85,6 +85,25 @@ async fn response_json_does_not_read_an_empty_error_as_no_rows() {
     );
 }
 
+/// The answer of PostgREST v14 without `db-plan-enabled`, as the
+/// `explain()` docs describe it.
+#[tokio::test]
+async fn explain_without_db_plan_enabled_is_pgrst107() {
+    let body = r#"{"code":"PGRST107","details":null,"hint":null,"message":"None of these media types are available: application/vnd.pgrst.plan+json; for=\"application/json\""}"#;
+    let server = server_responding(ResponseTemplate::new(406).set_body_string(body)).await;
+    let result = Postgrest::new(server.uri())
+        .from("users")
+        .explain()
+        .execute::<serde_json::Value>()
+        .await;
+    let error = result.unwrap_err();
+    let error = error.api().expect("an API error");
+    assert_eq!(
+        (error.status.as_u16(), error.code.as_deref()),
+        (406, Some("PGRST107"))
+    );
+}
+
 #[tokio::test]
 async fn from_sends_a_plain_get() {
     let request = sent(|client| client.from("users")).await;

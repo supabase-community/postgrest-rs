@@ -158,6 +158,13 @@ jobs:
       - name: Run tests
         run: cargo test
 
+      # Apps that need exact `numeric` values turn on serde_json's
+      # arbitrary_precision (for example through rust_decimal); the README
+      # says the crate works with it.
+      - name: Run tests with serde_json arbitrary_precision
+        if: matrix.postgrest == 'v14.18'
+        run: cargo test --features serde_json/arbitrary_precision
+
       # Each TLS feature set on its own, once; the PostgREST version does not
       # matter here.
       - name: Run TLS tests with each feature set
@@ -165,6 +172,45 @@ jobs:
         run: |
           cargo test --no-default-features --test tls
           cargo test --no-default-features --features native-tls --test tls
+
+  dogfood:
+    name: Dogfood (spend)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dogfood/spend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the stack
+        run: docker compose -p spend -f db/docker-compose.yml up -d
+
+      - name: Set up toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dogfood/spend
+
+      # spend is an app of its own (with its own workspace) that uses the
+      # crate from this repository, like a user would.
+      - name: Run rustfmt
+        run: cargo fmt --check
+
+      - name: Run clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Build
+        run: cargo test --no-run
+
+      - name: Wait for PostgREST
+        run: timeout 120 sh -c 'until curl -sf http://localhost:3100/merchants > /dev/null; do sleep 2; done'
+
+      - name: Run tests
+        run: cargo test
 
   wasm:
     name: Wasm (PostgREST v14.18)
