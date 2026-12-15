@@ -163,6 +163,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as in `request error: ... (after 4 attempts)` or `PostgREST returned 503
   Service Unavailable (after 4 attempts)`
   ([#189](https://github.com/supabase-community/postgrest-rs/issues/189)).
+- The `dry_run()` docs say that it rolls back only its own request, not the
+  requests sent before it
+  ([#191](https://github.com/supabase-community/postgrest-rs/issues/191)).
 - The `explain()` docs name the error of a server without
   `db-plan-enabled`: `406` with `PGRST107`
   ([#190](https://github.com/supabase-community/postgrest-rs/issues/190)).
@@ -285,6 +288,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `execute()` and `Decoder` read the empty body of a success, as from
+  `head()` or a write without `select()`, as no rows: a `Vec<T>` is empty.
+  Before, it was JSON `null`, and a `Vec<T>` failed with `invalid type:
+  null, expected a sequence`
+  ([#184](https://github.com/supabase-community/postgrest-rs/issues/184)).
+  Any other type still reads it as `null`, so an `Option<T>` is `None`.
+  `Response::json()`, which does not check the status, is unchanged.
 - An insert or upsert of an array of rows sends the `columns` param with
   every key of every row, so a key that only later rows have is no longer
   dropped ([#93](https://github.com/supabase-community/postgrest-rs/issues/93)).
