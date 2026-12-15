@@ -126,6 +126,52 @@ async fn an_error_without_retries_has_no_count() {
     assert!(!error.to_string().contains("attempt"), "{error}");
 }
 
+/// A server that answers a `503`, then a `200` whose body stops short of
+/// its `Content-Length`. Each response closes its connection.
+fn server_cutting_the_retried_body() -> String {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let responses = [
+            "HTTP/1.1 503 Service Unavailable\r\nretry-after: 1\r\n\
+             content-length: 0\r\nconnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+             content-length: 100\r\nconnection: close\r\n\r\n[",
+        ];
+        // One accept per response, so the thread ends after the last one.
+        for response in responses {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+    url
+}
+
+/// The body of the retried response fails to read: the error still counts
+/// the attempts.
+#[tokio::test]
+async fn a_body_read_error_counts_the_attempts() {
+    let error = Postgrest::new(server_cutting_the_retried_body())
+        .from("users")
+        .execute::<Value>()
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Request(_)), "{error:?}");
+    assert!(error.to_string().ends_with("(after 2 attempts)"), "{error}");
+}
+
+/// The same, for the readers of a raw response.
+#[tokio::test]
+async fn a_raw_body_read_error_counts_the_attempts() {
+    let client = Postgrest::new(server_cutting_the_retried_body());
+    let response = client.from("users").execute_raw().await.unwrap();
+    let error = response.text().await.unwrap_err();
+    assert!(error.to_string().ends_with("(after 2 attempts)"), "{error}");
+}
+
 /// A write could take effect twice, so it is never sent again; neither is a
 /// function call sent as `POST`.
 #[tokio::test]
