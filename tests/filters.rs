@@ -86,6 +86,45 @@ async fn contains_contained_by_and_overlaps() {
     );
 }
 
+#[derive(Deserialize)]
+struct Tagged {
+    name: String,
+}
+
+/// The names of the `tagged` rows that `filter` keeps, in order. Their tags
+/// are `{a,b}` (plain), `{"a,b"}` (comma), `{"work}"}` (brace) and
+/// `{"say \"hi\""}` (quote).
+async fn tagged(filter: impl FnOnce(Builder) -> Builder) -> Vec<String> {
+    let rows = Postgrest::new(REST_URL)
+        .from("tagged")
+        .select("name")
+        .order("name", OrderOptions::default());
+    let rows: Vec<Tagged> = filter(rows).execute().await.expect("the filter works");
+    rows.into_iter().map(|row| row.name).collect()
+}
+
+/// A list of elements is quoted, so a comma, a brace or a quote in a tag
+/// matches that one tag. As a raw literal, `{a,b}` is two tags.
+#[tokio::test]
+async fn array_filters_take_a_list_of_elements() {
+    assert_eq!(tagged(|b| b.contains("tags", ["a,b"])).await, ["comma"]);
+    assert_eq!(tagged(|b| b.contains("tags", "{a,b}")).await, ["plain"]);
+    assert_eq!(tagged(|b| b.contains("tags", ["work}"])).await, ["brace"]);
+    assert_eq!(
+        tagged(|b| b.contains("tags", vec![r#"say "hi""#.to_string()])).await,
+        ["quote"]
+    );
+    assert_eq!(
+        tagged(|b| b.contained_by("tags", ["a", "b", "a,b"])).await,
+        ["comma", "plain"]
+    );
+    let tags = vec!["work}".to_string(), "b".to_string()];
+    assert_eq!(
+        tagged(|b| b.overlaps("tags", &tags)).await,
+        ["brace", "plain"]
+    );
+}
+
 #[tokio::test]
 async fn text_search_types() {
     let search = |query, options| usernames(move |b| b.text_search("catchphrase", query, options));
@@ -231,4 +270,34 @@ async fn referenced_or_filters_the_embedded_rows() {
 
     let messages: Vec<_> = author.messages.iter().map(|m| m.message.as_str()).collect();
     assert_eq!(messages, ["Hello World 👋"]);
+}
+
+/// The ids of the seed messages (1 and 2) that `filter` keeps, in order.
+async fn message_ids(filter: impl FnOnce(Builder) -> Builder) -> Vec<i64> {
+    #[derive(Deserialize)]
+    struct Message {
+        id: i64,
+    }
+    let messages = Postgrest::new(REST_URL)
+        .from("messages")
+        .select("id")
+        .lte("id", 2)
+        .order("id", OrderOptions::default());
+    let messages: Vec<Message> = filter(messages).execute().await.expect("the filter works");
+    messages.into_iter().map(|message| message.id).collect()
+}
+
+/// Against PostgREST: a filter value can be a number, not only a string.
+#[tokio::test]
+async fn filter_values_take_numbers() {
+    assert_eq!(message_ids(|q| q.eq("id", 2)).await, [2]);
+    assert_eq!(message_ids(|q| q.neq("id", 2_i64)).await, [1]);
+    assert_eq!(message_ids(|q| q.gt("id", 1_u32)).await, [2]);
+    assert_eq!(message_ids(|q| q.in_("id", [1, 2])).await, [1, 2]);
+    assert_eq!(message_ids(|q| q.not_in("id", [1])).await, [2]);
+    assert_eq!(message_ids(|q| q.not("id", "eq", 1)).await, [2]);
+    assert_eq!(
+        message_ids(|q| q.match_([("id", 1), ("channel_id", 1)])).await,
+        [1]
+    );
 }
