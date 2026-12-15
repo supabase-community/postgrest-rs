@@ -1,0 +1,17 @@
+services:
+  rest:
+    image: postgrest/postgrest:v14.18
+    ports: ["3100:3000"]
+    environment:
+      PGRST_DB_URI: postgres://authenticator:authpass@db:5432/postgres
+      PGRST_DB_SCHEMAS: api
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_TX_END: commit-allow-override
+      PGRST_JWT_SECRET: spend-dev-secret-that-is-at-least-32-chars
+    depends_on: [db]
+  db:
+    image: postgres:17
+    ports: ["5532:5432"]
+    volumes: [".:/docker-entrypoint-initdb.d/"]
+    environment:
+      POSTGRES_PASSWORD: postgres

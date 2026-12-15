@@ -146,6 +146,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as in `request error: ... (after 4 attempts)` or `PostgREST returned 503
   Service Unavailable (after 4 attempts)`
   ([#189](https://github.com/supabase-community/postgrest-rs/issues/189)).
+- The `explain()` docs name the error of a server without
+  `db-plan-enabled`: `406` with `PGRST107`
+  ([#190](https://github.com/supabase-community/postgrest-rs/issues/190)).
 - `Error::code()` returns the PostgreSQL or PostgREST error code, and the
   `codes` module names the common ones, such as `codes::UNIQUE_VIOLATION`
   and `codes::NOT_ONE_ROW`
