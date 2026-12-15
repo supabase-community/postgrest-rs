@@ -194,10 +194,10 @@ use postgrest::TextSearchOptions;
 let countries: Vec<Country> = client
     .from("countries")
     .eq("name", "New Zealand")                        // You can filter for equality...
-    .gt("id", "20")
-    .lt("id", "20")
-    .gte("id", "20")
-    .lte("id", "20")
+    .gt("id", 20)
+    .lt("id", 20)
+    .gte("id", 20)
+    .lte("id", 20)
     .like("name", "%United%")                         // ...do pattern matching...
     .ilike("name", "%United%")
     .is("name", "null")
@@ -205,8 +205,8 @@ let countries: Vec<Country> = client
     .neq("name", "China")
     .text_search("phrase", "The Fat Cats",            // ...do full text search...
         TextSearchOptions::default().websearch().config("english"))
-    .contains("languages", "{en,de}")
-    .contained_by("languages", "{en,de,fr}")
+    .contains("languages", ["en", "de"])              // a list is quoted for you
+    .contained_by("languages", ["en", "de", "fr"])
     .overlaps("population_range", "[100,500)")
     .range_lt("population_range", "[100,500)")        // ...and range operations!
     .range_gt("population_range", "[100,500)")        // Find out more about the filters at:

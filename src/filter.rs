@@ -1,4 +1,9 @@
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    fmt::{Display, Write},
+    rc::Rc,
+    sync::Arc,
+};
 
 use crate::{Builder, builder::param_key};
 
@@ -100,14 +105,17 @@ fn push_array_value(out: &mut String, value: &str) {
 fn join_values<I, V>(prefix: &str, values: I, close: char, push: fn(&mut String, &str)) -> String
 where
     I: IntoIterator<Item = V>,
-    V: AsRef<str>,
+    V: Display,
 {
     let mut out = String::from(prefix);
+    let mut text = String::new();
     for (i, value) in values.into_iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        push(&mut out, value.as_ref());
+        text.clear();
+        write!(text, "{value}").expect("writing to a String does not fail");
+        push(&mut out, &text);
     }
     out.push(close);
     out
@@ -132,12 +140,88 @@ pub(crate) fn push_quoted(out: &mut String, value: &str) {
     out.push('"');
 }
 
+/// The value of [`Builder::contains`], [`Builder::contained_by`] and
+/// [`Builder::overlaps`]: a raw literal, or the elements of an array.
+///
+/// - A string (`&str`, `String`, `Cow<str>`, `Box<str>`, `Arc<str>` or
+///   `Rc<str>`) is sent as it is: an array literal such as `{a,b}`, a range
+///   such as `[1,5)`, or `jsonb` such as `{"a":1}`.
+/// - A list (`Vec<T>`, `[T; N]`, `&[T]`, `&Vec<T>` or `&[T; N]`, where `T`
+///   is [`Display`]) is sent as an array literal. Each element is quoted
+///   when it needs it, so `["a,b"]` is one element, not two. To pass an
+///   iterator, collect it into a `Vec` first.
+///
+/// This trait is sealed: it is implemented only for the types above.
+///
+/// ```
+/// use postgrest::Postgrest;
+///
+/// let client = Postgrest::new("https://your.postgrest.endpoint");
+/// let tag = "work, home";
+/// let query = client
+///     .from("notes")
+///     .contains("tags", [tag])
+///     .overlaps("during", "[2024-01-01,2024-02-01)");
+/// ```
+pub trait FilterLiteral: sealed::Sealed {}
+
+mod sealed {
+    pub trait Sealed {
+        /// The text that the filter sends.
+        fn into_literal(self) -> String;
+    }
+}
+
+macro_rules! raw_literal {
+    ($($ty:ty),*) => {$(
+        impl FilterLiteral for $ty {}
+        impl sealed::Sealed for $ty {
+            fn into_literal(self) -> String {
+                AsRef::<str>::as_ref(&self).to_owned()
+            }
+        }
+    )*};
+}
+
+raw_literal!(
+    &str,
+    String,
+    &String,
+    Cow<'_, str>,
+    Box<str>,
+    Arc<str>,
+    Rc<str>
+);
+
+macro_rules! array_literal {
+    ($([$($generics:tt)*] $ty:ty),* $(,)?) => {$(
+        impl<$($generics)*> FilterLiteral for $ty {}
+        impl<$($generics)*> sealed::Sealed for $ty {
+            fn into_literal(self) -> String {
+                join_values("{", self, '}', push_array_value)
+            }
+        }
+    )*};
+}
+
+array_literal!(
+    [T: Display] Vec<T>,
+    [T: Display] &Vec<T>,
+    [T: Display] &[T],
+    [T: Display, const N: usize] [T; N],
+    [T: Display, const N: usize] &[T; N],
+);
+
 impl Builder {
     /// Filters on `column` with any PostgREST `operator`, such as `eq` or
-    /// `isdistinct`: sends `column=operator.value`. `value` is
-    /// sent as it is, and PostgREST checks the operator, so an operator
-    /// without its own method here still works. The operator methods, such
-    /// as [`eq`](Builder::eq), are shorthands for this one.
+    /// `isdistinct`: sends `column=operator.value`. `value` is any
+    /// [`Display`] type and is sent as its text. PostgREST checks the
+    /// operator, so an operator without its own method here still works. The
+    /// operator methods, such as [`eq`](Builder::eq), are shorthands for this
+    /// one.
+    ///
+    /// A `serde_json::Value` displays as JSON, so a JSON string is sent in
+    /// quotes and matches no row: pass `value.as_str()` instead.
     ///
     /// A `not.` prefix negates the operator, as in `not.in`. Quote a value
     /// with PostgREST's reserved characters (`,` `.` `:` `(` `)`) yourself.
@@ -157,11 +241,11 @@ impl Builder {
     where
         T: AsRef<str>,
         U: AsRef<str>,
-        V: AsRef<str>,
+        V: Display,
     {
         self.queries.push((
             column.as_ref().into(),
-            format!("{}.{}", operator.as_ref(), value.as_ref()),
+            format!("{}.{value}", operator.as_ref()),
         ));
         self
     }
@@ -184,7 +268,7 @@ impl Builder {
     where
         I: IntoIterator<Item = (K, V)>,
         K: AsRef<str>,
-        V: AsRef<str>,
+        V: Display,
     {
         pairs
             .into_iter()
@@ -213,7 +297,7 @@ impl Builder {
     where
         T: AsRef<str>,
         U: AsRef<str>,
-        V: AsRef<str>,
+        V: Display,
     {
         self.filter(column, format!("not.{}", operator.as_ref()), value)
     }
@@ -329,7 +413,7 @@ impl Builder {
     pub fn eq<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "eq", filter)
     }
@@ -355,7 +439,7 @@ impl Builder {
     pub fn neq<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "neq", filter)
     }
@@ -371,7 +455,7 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .gt("id", "20")
+    ///     .gt("id", 20)
     ///     .select("*")
     ///     .execute()
     ///     .await?;
@@ -381,7 +465,7 @@ impl Builder {
     pub fn gt<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "gt", filter)
     }
@@ -397,7 +481,7 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .gte("id", "20")
+    ///     .gte("id", 20)
     ///     .select("*")
     ///     .execute()
     ///     .await?;
@@ -407,7 +491,7 @@ impl Builder {
     pub fn gte<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "gte", filter)
     }
@@ -423,7 +507,7 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .lt("id", "20")
+    ///     .lt("id", 20)
     ///     .select("*")
     ///     .execute()
     ///     .await?;
@@ -433,7 +517,7 @@ impl Builder {
     pub fn lt<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "lt", filter)
     }
@@ -449,7 +533,7 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .lte("id", "20")
+    ///     .lte("id", 20)
     ///     .select("*")
     ///     .execute()
     ///     .await?;
@@ -459,7 +543,7 @@ impl Builder {
     pub fn lte<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "lte", filter)
     }
@@ -618,7 +702,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "match", pattern)
+        self.filter(column, "match", pattern.as_ref())
     }
 
     /// Finds the rows whose value in `column` matches the POSIX regular
@@ -628,7 +712,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "imatch", pattern)
+        self.filter(column, "imatch", pattern.as_ref())
     }
 
     /// Finds the rows whose value in `column` IS DISTINCT FROM `value`: like
@@ -647,7 +731,7 @@ impl Builder {
     pub fn is_distinct<T, U>(self, column: T, value: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "isdistinct", value)
     }
@@ -673,7 +757,7 @@ impl Builder {
     pub fn is<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "is", filter)
     }
@@ -717,7 +801,7 @@ impl Builder {
     where
         T: AsRef<str>,
         U: IntoIterator<Item = V>,
-        V: AsRef<str>,
+        V: Display,
     {
         let list = join_values("in.(", values, ')', push_list_value);
         self.queries.push((column.as_ref().into(), list));
@@ -739,7 +823,7 @@ impl Builder {
     where
         T: AsRef<str>,
         U: IntoIterator<Item = V>,
-        V: AsRef<str>,
+        V: Display,
     {
         let list = join_values("not.in.(", values, ')', push_list_value);
         self.queries.push((column.as_ref().into(), list));
@@ -747,8 +831,9 @@ impl Builder {
     }
 
     /// Finds the rows whose array, range or `jsonb` value in `column`
-    /// contains every element of `value` (`cs`): for example `{a,b}`,
-    /// `[1,5)` or `{"a":1}`.
+    /// contains every element of `value` (`cs`). `value` is a list of array
+    /// elements, which this method quotes, or a raw literal such as
+    /// `[1,5)` or `{"a":1}`: see [`FilterLiteral`].
     ///
     /// # Example
     ///
@@ -756,19 +841,21 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("notes").contains("tags", ["work", "a, b"]);
     /// let query = client.from("users").contains("age_range", "[26,27)");
     /// ```
     pub fn contains<T, U>(self, column: T, value: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: FilterLiteral,
     {
-        self.filter(column, "cs", value)
+        self.filter(column, "cs", value.into_literal())
     }
 
     /// Finds the rows where every element of the array, range or `jsonb`
     /// value in `column` is in `value` (`cd`): the column value is a subset
-    /// of `value`.
+    /// of `value`. `value` is a list of array elements, which this method
+    /// quotes, or a raw literal: see [`FilterLiteral`].
     ///
     /// # Example
     ///
@@ -776,18 +863,20 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("notes").contained_by("tags", ["work", "home"]);
     /// let query = client.from("users").contained_by("age_range", "[0,10)");
     /// ```
     pub fn contained_by<T, U>(self, column: T, value: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: FilterLiteral,
     {
-        self.filter(column, "cd", value)
+        self.filter(column, "cd", value.into_literal())
     }
 
     /// Finds the rows whose array or range value in `column` shares at least
-    /// one element with `value` (`ov`).
+    /// one element with `value` (`ov`). `value` is a list of array elements,
+    /// which this method quotes, or a raw literal: see [`FilterLiteral`].
     ///
     /// # Example
     ///
@@ -795,14 +884,15 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("notes").overlaps("tags", vec!["work", "home"]);
     /// let query = client.from("users").overlaps("age_range", "[29,30)");
     /// ```
     pub fn overlaps<T, U>(self, column: T, value: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: FilterLiteral,
     {
-        self.filter(column, "ov", value)
+        self.filter(column, "ov", value.into_literal())
     }
 
     /// Finds the rows whose range in `column` is strictly left of `range`
@@ -822,7 +912,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "sl", range)
+        self.filter(column, "sl", range.as_ref())
     }
 
     /// Finds the rows whose range in `column` is strictly right of `range`
@@ -832,7 +922,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "sr", range)
+        self.filter(column, "sr", range.as_ref())
     }
 
     /// Finds the rows whose range in `column` does not extend to the left of
@@ -842,7 +932,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "nxl", range)
+        self.filter(column, "nxl", range.as_ref())
     }
 
     /// Finds the rows whose range in `column` does not extend to the right of
@@ -852,7 +942,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "nxr", range)
+        self.filter(column, "nxr", range.as_ref())
     }
 
     /// Finds the rows whose range in `column` touches `range` with no gap
@@ -862,7 +952,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "adj", range)
+        self.filter(column, "adj", range.as_ref())
     }
 
     /// Finds the rows whose `tsvector` (or text) value in `column` matches
@@ -886,6 +976,6 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, options.filter_operator(), query)
+        self.filter(column, options.filter_operator(), query.as_ref())
     }
 }
