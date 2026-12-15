@@ -2764,10 +2764,13 @@ mod tests {
         assert_eq!(sent_prefer(table_builder().select("*")), None);
     }
 
+    /// A method that keeps the phase, such as `Builder::exact_count`.
+    type Step<Op> = fn(Builder<Op>) -> Builder<Op>;
+
     #[test]
     fn count_keeps_write_prefer_parts() {
         fn counts<Op: Operation>(write: fn() -> Builder<Op>, write_parts: &str) {
-            let counts: [(fn(Builder<Op>) -> Builder<Op>, &str); 3] = [
+            let counts: [(Step<Op>, &str); 3] = [
                 (Builder::exact_count, "count=exact"),
                 (Builder::planned_count, "count=planned"),
                 (Builder::estimated_count, "count=estimated"),
