@@ -159,6 +159,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- After automatic retries, the error message says how many attempts ran,
+  as in `request error: ... (after 4 attempts)` or `PostgREST returned 503
+  Service Unavailable (after 4 attempts)`
+  ([#189](https://github.com/supabase-community/postgrest-rs/issues/189)).
 - `Builder::url()` returns the URL that the request is sent to, as an
   `http::Uri`. It works with an `access_token` callback, which `build()`
   and `into_http()` refuse
