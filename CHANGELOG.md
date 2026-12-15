@@ -9,6 +9,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The builder has phases, so a query that PostgREST would ignore or send
+  wrong does not compile:
+  - `from()` returns a `QueryBuilder`, which has only the verbs (`select`,
+    `insert`, `upsert`, `update`, `delete`) and `auth` and `retry`. The
+    filters and the other methods come after the verb:
+    `.from("t").eq("id", 1).delete()` is now `.from("t").delete().eq("id", 1)`.
+  - A read needs `select`: `.from("t").execute()` is now
+    `.from("t").select("*").execute()`, and sends `select=*`, which
+    PostgREST reads the same as no `select`.
+  - `Builder` is now `Builder<Op, F = Json>`. `Op` is the phase, from the
+    new `postgrest::phase` module: `Select`, `Insert`, `Upsert`, `Update`,
+    `Delete`, `Rpc`, or `RpcGet` after `get()` or `head()` on a function
+    call. A helper that takes a builder names the phase
+    (`Builder<phase::Select>`) or is generic over a trait of `phase`, such
+    as `Filterable`.
+  - `csv()` returns `Builder<Op, Csv>`, which has no `execute()`,
+    `execute_with_count()`, `single()`, `maybe_single()`, `strip_nulls()`,
+    `geojson()` or `explain()`. Read the CSV with `execute_raw()` or
+    `send()`.
+  - These calls no longer compile. PostgREST ignored them, or the request
+    was wrong:
+    - Filters on `insert` and `upsert`.
+    - A second verb, such as `.insert(a).delete()` (the last one won), and
+      a verb on `rpc()` (it sent the rows to `/rpc/<function>`).
+    - `get()` on a table, and `head()` on a write.
+    - `on_conflict()` and `ignore_duplicates()` off `upsert`, and
+      `default_to_null()` off `insert` and `upsert`.
+    - `max_affected()` on a read, an insert or an upsert. It stays on
+      `update`, `delete` and a `POST` function call.
+    - `returning()` on a read or a function call.
+    - `limit()`, `range()`, `referenced_limit()` and `referenced_range()` on
+      `insert` and `upsert`. `order()` stays: PostgREST orders the returned
+      rows.
 - reqwest is now 0.13 (was 0.11), and its types are no longer part of the
   main API ([#89](https://github.com/supabase-community/postgrest-rs/issues/89)):
   - `execute_raw()` and `send()` return `postgrest::Response`, with

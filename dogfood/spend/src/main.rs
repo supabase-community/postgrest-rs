@@ -445,8 +445,8 @@ async fn main() -> anyhow::Result<()> {
             };
             let updated: Option<Expense> = db
                 .from("expenses")
-                .eq("id", id.to_string())
                 .update(&patch)
+                .eq("id", id.to_string())
                 .select(EXPENSE_COLUMNS)
                 .maybe_single()
                 .execute()
@@ -460,8 +460,8 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Rm { id } => {
             let deleted: Vec<serde_json::Value> = db
                 .from("expenses")
-                .eq("id", id.to_string())
                 .delete()
+                .eq("id", id.to_string())
                 .select("id")
                 .execute()
                 .await?;
@@ -630,6 +630,7 @@ async fn main() -> anyhow::Result<()> {
             );
             let count = tokio::spawn(
                 db.from("expenses")
+                    .select("*")
                     .head()
                     .exact_count()
                     .execute_with_count::<()>(),
@@ -660,6 +661,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Count => {
             let ((), total) = db
                 .from("expenses")
+                .select("*")
                 .head()
                 .exact_count()
                 .execute_with_count()
