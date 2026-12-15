@@ -1,4 +1,7 @@
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    fmt::{Display, Write},
+};
 
 use crate::{Builder, builder::param_key};
 
@@ -100,14 +103,17 @@ fn push_array_value(out: &mut String, value: &str) {
 fn join_values<I, V>(prefix: &str, values: I, close: char, push: fn(&mut String, &str)) -> String
 where
     I: IntoIterator<Item = V>,
-    V: AsRef<str>,
+    V: Display,
 {
     let mut out = String::from(prefix);
+    let mut text = String::new();
     for (i, value) in values.into_iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        push(&mut out, value.as_ref());
+        text.clear();
+        write!(text, "{value}").expect("writing to a String does not fail");
+        push(&mut out, &text);
     }
     out.push(close);
     out
@@ -134,10 +140,14 @@ pub(crate) fn push_quoted(out: &mut String, value: &str) {
 
 impl Builder {
     /// Filters on `column` with any PostgREST `operator`, such as `eq` or
-    /// `isdistinct`: sends `column=operator.value`. `value` is
-    /// sent as it is, and PostgREST checks the operator, so an operator
-    /// without its own method here still works. The operator methods, such
-    /// as [`eq`](Builder::eq), are shorthands for this one.
+    /// `isdistinct`: sends `column=operator.value`. `value` is any
+    /// [`Display`] type and is sent as its text. PostgREST checks the
+    /// operator, so an operator without its own method here still works. The
+    /// operator methods, such as [`eq`](Builder::eq), are shorthands for this
+    /// one.
+    ///
+    /// A `serde_json::Value` displays as JSON, so a JSON string is sent in
+    /// quotes and matches no row: pass `value.as_str()` instead.
     ///
     /// A `not.` prefix negates the operator, as in `not.in`. Quote a value
     /// with PostgREST's reserved characters (`,` `.` `:` `(` `)`) yourself.
@@ -157,11 +167,11 @@ impl Builder {
     where
         T: AsRef<str>,
         U: AsRef<str>,
-        V: AsRef<str>,
+        V: Display,
     {
         self.queries.push((
             column.as_ref().into(),
-            format!("{}.{}", operator.as_ref(), value.as_ref()),
+            format!("{}.{value}", operator.as_ref()),
         ));
         self
     }
@@ -184,7 +194,7 @@ impl Builder {
     where
         I: IntoIterator<Item = (K, V)>,
         K: AsRef<str>,
-        V: AsRef<str>,
+        V: Display,
     {
         pairs
             .into_iter()
@@ -213,7 +223,7 @@ impl Builder {
     where
         T: AsRef<str>,
         U: AsRef<str>,
-        V: AsRef<str>,
+        V: Display,
     {
         self.filter(column, format!("not.{}", operator.as_ref()), value)
     }
@@ -329,7 +339,7 @@ impl Builder {
     pub fn eq<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "eq", filter)
     }
@@ -355,7 +365,7 @@ impl Builder {
     pub fn neq<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "neq", filter)
     }
@@ -371,7 +381,7 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .gt("id", "20")
+    ///     .gt("id", 20)
     ///     .select("*")
     ///     .execute()
     ///     .await?;
@@ -381,7 +391,7 @@ impl Builder {
     pub fn gt<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "gt", filter)
     }
@@ -397,7 +407,7 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .gte("id", "20")
+    ///     .gte("id", 20)
     ///     .select("*")
     ///     .execute()
     ///     .await?;
@@ -407,7 +417,7 @@ impl Builder {
     pub fn gte<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "gte", filter)
     }
@@ -423,7 +433,7 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .lt("id", "20")
+    ///     .lt("id", 20)
     ///     .select("*")
     ///     .execute()
     ///     .await?;
@@ -433,7 +443,7 @@ impl Builder {
     pub fn lt<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "lt", filter)
     }
@@ -449,7 +459,7 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .lte("id", "20")
+    ///     .lte("id", 20)
     ///     .select("*")
     ///     .execute()
     ///     .await?;
@@ -459,7 +469,7 @@ impl Builder {
     pub fn lte<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "lte", filter)
     }
@@ -618,7 +628,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "match", pattern)
+        self.filter(column, "match", pattern.as_ref())
     }
 
     /// Finds the rows whose value in `column` matches the POSIX regular
@@ -628,7 +638,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "imatch", pattern)
+        self.filter(column, "imatch", pattern.as_ref())
     }
 
     /// Finds the rows whose value in `column` IS DISTINCT FROM `value`: like
@@ -647,7 +657,7 @@ impl Builder {
     pub fn is_distinct<T, U>(self, column: T, value: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "isdistinct", value)
     }
@@ -673,7 +683,7 @@ impl Builder {
     pub fn is<T, U>(self, column: T, filter: U) -> Self
     where
         T: AsRef<str>,
-        U: AsRef<str>,
+        U: Display,
     {
         self.filter(column, "is", filter)
     }
@@ -717,7 +727,7 @@ impl Builder {
     where
         T: AsRef<str>,
         U: IntoIterator<Item = V>,
-        V: AsRef<str>,
+        V: Display,
     {
         let list = join_values("in.(", values, ')', push_list_value);
         self.queries.push((column.as_ref().into(), list));
@@ -739,7 +749,7 @@ impl Builder {
     where
         T: AsRef<str>,
         U: IntoIterator<Item = V>,
-        V: AsRef<str>,
+        V: Display,
     {
         let list = join_values("not.in.(", values, ')', push_list_value);
         self.queries.push((column.as_ref().into(), list));
@@ -763,7 +773,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "cs", value)
+        self.filter(column, "cs", value.as_ref())
     }
 
     /// Finds the rows where every element of the array, range or `jsonb`
@@ -783,7 +793,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "cd", value)
+        self.filter(column, "cd", value.as_ref())
     }
 
     /// Finds the rows whose array or range value in `column` shares at least
@@ -802,7 +812,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "ov", value)
+        self.filter(column, "ov", value.as_ref())
     }
 
     /// Finds the rows whose range in `column` is strictly left of `range`
@@ -822,7 +832,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "sl", range)
+        self.filter(column, "sl", range.as_ref())
     }
 
     /// Finds the rows whose range in `column` is strictly right of `range`
@@ -832,7 +842,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "sr", range)
+        self.filter(column, "sr", range.as_ref())
     }
 
     /// Finds the rows whose range in `column` does not extend to the left of
@@ -842,7 +852,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "nxl", range)
+        self.filter(column, "nxl", range.as_ref())
     }
 
     /// Finds the rows whose range in `column` does not extend to the right of
@@ -852,7 +862,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "nxr", range)
+        self.filter(column, "nxr", range.as_ref())
     }
 
     /// Finds the rows whose range in `column` touches `range` with no gap
@@ -862,7 +872,7 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, "adj", range)
+        self.filter(column, "adj", range.as_ref())
     }
 
     /// Finds the rows whose `tsvector` (or text) value in `column` matches
@@ -886,6 +896,6 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.filter(column, options.filter_operator(), query)
+        self.filter(column, options.filter_operator(), query.as_ref())
     }
 }

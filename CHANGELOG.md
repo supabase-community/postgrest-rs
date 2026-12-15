@@ -126,6 +126,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `n as u64`. `like()` and `ilike()` take any `AsRef<str>` pattern, such as
   an `Arc<str>`; a `char` pattern needs `.to_string()`
   ([#143](https://github.com/supabase-community/postgrest-rs/issues/143)).
+- Filter values take any `Display` type, so `.eq("id", 20)` and
+  `.is("done", true)` compile
+  ([#182](https://github.com/supabase-community/postgrest-rs/issues/182)).
+  This covers `filter()`, `not()`, `match_()`, `eq()` to `lte()`, `is()`,
+  `is_distinct()`, `in_()` and `not_in()`. The value is sent as its
+  `Display` text, not its `AsRef<str>` text: check a type whose two texts
+  differ. A `serde_json::Value` string displays in quotes; pass
+  `value.as_str()`. Patterns, range and array literals still take
+  `AsRef<str>`.
 - Ordering takes `OrderOptions`
   ([#90](https://github.com/supabase-community/postgrest-rs/issues/90)):
   `order("name", OrderOptions::default().descending().nulls_last())`

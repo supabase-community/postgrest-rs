@@ -292,6 +292,48 @@ async fn reserved_characters_in_values_are_percent_encoded() {
     assert_eq!(request.url.query(), Some("name=eq.a%26b%3Dc%23d%2Be+f"));
 }
 
+/// A filter value is any `Display` type: a number, a bool or a string.
+#[tokio::test]
+async fn filter_values_take_any_display_type() {
+    let request = sent(|client| {
+        client
+            .from("t")
+            .eq("a", 42)
+            .neq("b", true)
+            .gt("c", 1.5)
+            .gte("d", -1)
+            .lt("e", 7u8)
+            .lte("f", String::from("z"))
+            .is("g", false)
+            .is_distinct("h", 0)
+            .in_("i", [1, 2])
+            .not_in("j", vec![3])
+            .not("k", "eq", 4)
+            .filter("l", "eq", 5)
+            .match_([("m", 6)])
+    })
+    .await;
+
+    assert_query(
+        &request,
+        &[
+            ("a", "eq.42"),
+            ("b", "neq.true"),
+            ("c", "gt.1.5"),
+            ("d", "gte.-1"),
+            ("e", "lt.7"),
+            ("f", "lte.z"),
+            ("g", "is.false"),
+            ("h", "isdistinct.0"),
+            ("i", "in.(1,2)"),
+            ("j", "not.in.(3)"),
+            ("k", "not.eq.4"),
+            ("l", "eq.5"),
+            ("m", "eq.6"),
+        ],
+    );
+}
+
 #[tokio::test]
 async fn insert_posts_the_body() {
     let request = sent(|client| client.from("users").insert_raw(r#"{"id":1}"#)).await;
