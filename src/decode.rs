@@ -4,7 +4,7 @@
 
 use http::StatusCode;
 use reqwest::header::HeaderMap;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Deserializer, Visitor};
 use serde_json::Value;
 
 use crate::{ApiError, Error};
@@ -68,8 +68,9 @@ impl Decoder {
 
     /// Deserializes the JSON body of `response` into `T`, as
     /// [`Builder::execute`](crate::Builder::execute) does: a non-success
-    /// status code is [`Error::Api`], and an empty body
-    /// deserializes as JSON `null`. An error body is read as UTF-8.
+    /// status code is [`Error::Api`], and an empty body has no rows: a
+    /// `Vec<T>` is empty, an `Option<T>` is `None`, and any other type reads
+    /// it as JSON `null`. An error body is read as UTF-8.
     pub fn decode<T, B>(&self, response: &http::Response<B>) -> crate::Result<T>
     where
         T: DeserializeOwned,
@@ -116,7 +117,7 @@ impl Decoder {
         let body = if self.without_rows { &[][..] } else { body };
         let rows = match self.shape {
             Shape::MaybeSingleRead => at_most_one(body, content_range.and_then(range_rows))?,
-            Shape::Json | Shape::MaybeSingleWrite => from_json(body)?,
+            Shape::Json | Shape::MaybeSingleWrite => rows_from_json(body)?,
         };
         Ok((rows, content_range.and_then(total)))
     }
@@ -164,6 +165,90 @@ pub(crate) fn total(content_range: &str) -> Option<u64> {
 pub(crate) fn from_json<T: DeserializeOwned>(body: &[u8]) -> crate::Result<T> {
     let json: &[u8] = if body.is_empty() { b"null" } else { body };
     serde_json::from_slice(json).map_err(Error::Deserialize)
+}
+
+/// Deserializes the JSON body of a success. An empty body, such as the body
+/// of a `HEAD` request or of a write without `select`, has no rows: see
+/// [`NoRows`].
+fn rows_from_json<T: DeserializeOwned>(body: &[u8]) -> crate::Result<T> {
+    if body.is_empty() {
+        T::deserialize(NoRows).map_err(Error::Deserialize)
+    } else {
+        from_json(body)
+    }
+}
+
+/// An empty body: an empty list for a list, and JSON `null` for any other
+/// type, so `Vec<T>` is empty, `Option<T>` is `None`, and a struct is the
+/// error it is for `null`.
+struct NoRows;
+
+/// JSON `null`, to read as anything but a list.
+fn json_null() -> serde_json::Deserializer<serde_json::de::SliceRead<'static>> {
+    serde_json::Deserializer::from_slice(b"null")
+}
+
+macro_rules! like_null {
+    ($($method:ident($($arg:ident: $ty:ty),*)),* $(,)?) => {$(
+        fn $method<V: Visitor<'de>>(self, $($arg: $ty,)* visitor: V) -> Result<V::Value, Self::Error> {
+            json_null().$method($($arg,)* visitor)
+        }
+    )*};
+}
+
+impl<'de> Deserializer<'de> for NoRows {
+    type Error = serde_json::Error;
+
+    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        Value::Array(Vec::new()).deserialize_seq(visitor)
+    }
+
+    /// A wrapper, such as `struct Rows(Vec<Row>)`, reads what it wraps.
+    /// serde_json's own types, such as `RawValue`, read JSON `null`: their
+    /// names start with `$serde_json::`.
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        if name.starts_with("$serde_json::") {
+            json_null().deserialize_newtype_struct(name, visitor)
+        } else {
+            visitor.visit_newtype_struct(self)
+        }
+    }
+
+    like_null!(
+        deserialize_any(),
+        deserialize_bool(),
+        deserialize_i8(),
+        deserialize_i16(),
+        deserialize_i32(),
+        deserialize_i64(),
+        deserialize_i128(),
+        deserialize_u8(),
+        deserialize_u16(),
+        deserialize_u32(),
+        deserialize_u64(),
+        deserialize_u128(),
+        deserialize_f32(),
+        deserialize_f64(),
+        deserialize_char(),
+        deserialize_str(),
+        deserialize_string(),
+        deserialize_bytes(),
+        deserialize_byte_buf(),
+        deserialize_option(),
+        deserialize_unit(),
+        deserialize_unit_struct(name: &'static str),
+        deserialize_tuple(len: usize),
+        deserialize_tuple_struct(name: &'static str, len: usize),
+        deserialize_map(),
+        deserialize_struct(name: &'static str, fields: &'static [&'static str]),
+        deserialize_enum(name: &'static str, variants: &'static [&'static str]),
+        deserialize_identifier(),
+        deserialize_ignored_any(),
+    );
 }
 
 /// Whether `error` is PostgREST's answer to a single-object request that
@@ -305,6 +390,64 @@ mod tests {
     fn empty_body_is_null() {
         let rows: Option<Vec<Value>> = TABLE.decode(&response(204, &[], "")).unwrap();
         assert_eq!(rows, None);
+        let value: Value = TABLE.decode(&response(204, &[], "")).unwrap();
+        assert_eq!(value, Value::Null);
+        let () = TABLE.decode(&response(204, &[], "")).unwrap();
+    }
+
+    /// An empty body has no rows, so a list of rows reads it as empty.
+    #[test]
+    fn empty_body_is_an_empty_list() {
+        let rows: Vec<Value> = TABLE.decode(&response(204, &[], "")).unwrap();
+        assert!(rows.is_empty());
+        let rows: Box<[u8]> = TABLE.decode(&response(204, &[], "")).unwrap();
+        assert!(rows.is_empty());
+
+        #[derive(serde::Deserialize)]
+        struct Rows(Vec<Value>);
+        let Rows(rows) = TABLE.decode(&response(204, &[], "")).unwrap();
+        assert!(rows.is_empty());
+    }
+
+    /// serde_json's own types still read the empty body as `null`.
+    #[test]
+    fn empty_body_is_a_null_raw_value() {
+        let raw: Box<serde_json::value::RawValue> = TABLE.decode(&response(204, &[], "")).unwrap();
+        assert_eq!(raw.get(), "null");
+    }
+
+    /// A type that takes JSON `null` still reads the empty body as `null`.
+    #[test]
+    fn empty_body_is_null_for_a_newtype_of_null() {
+        #[derive(serde::Deserialize)]
+        struct Meta(Value);
+        let Meta(value) = TABLE.decode(&response(204, &[], "")).unwrap();
+        assert_eq!(value, Value::Null);
+    }
+
+    /// A struct that has defaults for every field does not read an empty
+    /// body as a row.
+    #[test]
+    fn empty_body_is_not_a_row_with_defaults() {
+        #[derive(Debug, Default, serde::Deserialize)]
+        #[serde(default)]
+        #[allow(dead_code)]
+        struct Row {
+            id: i64,
+        }
+        assert!(TABLE.decode::<Row, _>(&response(204, &[], "")).is_err());
+    }
+
+    /// A type that is not a list or an `Option` still fails, as for `null`.
+    #[test]
+    fn empty_body_is_not_a_struct_or_a_number() {
+        #[derive(Debug, serde::Deserialize)]
+        #[allow(dead_code)]
+        struct Row {
+            id: i64,
+        }
+        assert!(TABLE.decode::<Row, _>(&response(204, &[], "")).is_err());
+        assert!(TABLE.decode::<i64, _>(&response(204, &[], "")).is_err());
     }
 
     #[test]
@@ -354,6 +497,17 @@ mod tests {
         let error = error.api().unwrap();
         assert_eq!(error.status, 406);
         assert_eq!(error.code.as_deref(), Some("PGRST116"));
+    }
+
+    /// No row is JSON `null`, whether `Content-Range` or the body counts
+    /// the rows, so a `Vec<T>` fails both ways.
+    #[test]
+    fn maybe_single_no_row_is_null() {
+        let decoder = Decoder::new(true, true);
+        let counted = response(200, &[("content-range", "*/0")], "[]");
+        assert!(decoder.decode::<Vec<i32>, _>(&counted).is_err());
+        let uncounted = response(200, &[], "[]");
+        assert!(decoder.decode::<Vec<i32>, _>(&uncounted).is_err());
     }
 
     #[test]

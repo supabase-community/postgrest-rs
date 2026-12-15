@@ -68,6 +68,23 @@ fn body(request: &Request) -> &str {
     std::str::from_utf8(&request.body).expect("UTF-8 body")
 }
 
+/// `Response::json` does not check the status: an empty error body is
+/// JSON `null`, not an empty list of rows.
+#[tokio::test]
+async fn response_json_does_not_read_an_empty_error_as_no_rows() {
+    let server = server_responding(ResponseTemplate::new(500)).await;
+    let response = Postgrest::new(server.uri())
+        .from("users")
+        .send()
+        .await
+        .expect("request is sent");
+    let rows = response.json::<Vec<serde_json::Value>>().await;
+    assert!(
+        matches!(rows, Err(postgrest::Error::Deserialize(_))),
+        "{rows:?}"
+    );
+}
+
 /// The answer of PostgREST v14 without `db-plan-enabled`, as the
 /// `explain()` docs describe it.
 #[tokio::test]
