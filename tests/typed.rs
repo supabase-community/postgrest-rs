@@ -92,8 +92,8 @@ async fn insert_and_update() -> Result<(), Box<dyn std::error::Error>> {
 
     let updated: Vec<Message> = client
         .from("messages")
-        .eq("id", inserted[0].id.to_string())
         .update(&serde_json::json!({ "message": "serde message updated" }))
+        .eq("id", inserted[0].id.to_string())
         .select("*")
         .execute()
         .await?;
@@ -114,7 +114,7 @@ async fn rpc() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn user_named(username: &str) -> postgrest::Builder {
+fn user_named(username: &str) -> postgrest::Builder<postgrest::phase::Select> {
     Postgrest::new(REST_URL)
         .from("users")
         .select("username,status")
@@ -157,8 +157,8 @@ async fn maybe_single_with_many_rows_is_an_error() {
 async fn maybe_single_update_with_no_row_is_none() -> postgrest::Result<()> {
     let message: Option<Message> = Postgrest::new(REST_URL)
         .from("messages")
-        .eq("id", "-1")
         .update(&serde_json::json!({"message": "never written"}))
+        .eq("id", "-1")
         .select("*")
         .maybe_single()
         .execute()
@@ -177,14 +177,14 @@ async fn maybe_single_update_with_select_returns_the_row() -> Result<(), Box<dyn
         channel_id: 1,
         username: "supabot",
     };
-    let clean_up = || client.from("messages").eq("message", text).delete();
+    let clean_up = || client.from("messages").delete().eq("message", text);
     clean_up().execute::<()>().await?;
     client.from("messages").insert(&row).execute::<()>().await?;
 
     let updated: Option<Message> = client
         .from("messages")
-        .eq("message", text)
         .update(&serde_json::json!({"channel_id": 2}))
+        .eq("message", text)
         .select("*")
         .maybe_single()
         .execute()
@@ -204,7 +204,7 @@ async fn maybe_single_delete_of_many_rows_rolls_back() -> Result<(), Box<dyn std
         channel_id: 1,
         username: "supabot",
     };
-    let clean_up = || client.from("messages").eq("message", text).delete();
+    let clean_up = || client.from("messages").delete().eq("message", text);
     clean_up().execute::<()>().await?;
     client
         .from("messages")
@@ -214,8 +214,8 @@ async fn maybe_single_delete_of_many_rows_rolls_back() -> Result<(), Box<dyn std
 
     let result = client
         .from("messages")
-        .eq("message", text)
         .delete()
+        .eq("message", text)
         .maybe_single()
         .execute::<Option<Message>>()
         .await;

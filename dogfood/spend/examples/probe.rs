@@ -61,8 +61,8 @@ async fn main() {
 
     let r = db
         .from("expenses")
-        .gte("amount", "1")
         .delete()
+        .gte("amount", "1")
         .max_affected(1)
         .execute::<()>()
         .await;

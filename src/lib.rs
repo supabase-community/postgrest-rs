@@ -73,8 +73,8 @@
 //! # }
 //! ```
 //!
-//! JSON strings work too: [`Builder::insert_raw`], [`Builder::upsert_raw`],
-//! [`Builder::update_raw`] and [`Postgrest::rpc_raw`] take the body as a
+//! JSON strings work too: [`QueryBuilder::insert_raw`], [`QueryBuilder::upsert_raw`],
+//! [`QueryBuilder::update_raw`] and [`Postgrest::rpc_raw`] take the body as a
 //! string, and [`Builder::execute_raw`] returns the response to read
 //! yourself.
 //!
@@ -108,14 +108,15 @@ mod deadline;
 mod decode;
 mod error;
 mod filter;
+pub mod phase;
 mod response;
 mod retry;
 
 use std::{future::Future, sync::Arc, time::Duration};
 
 use access_token::AccessToken;
-use builder::Headers;
-pub use builder::{Builder, ExplainOptions, OrderOptions, PlanFormat, Returning};
+pub use builder::{Builder, ExplainOptions, OrderOptions, PlanFormat, QueryBuilder, Returning};
+use builder::{Core, Headers};
 pub use decode::Decoder;
 pub use error::{ApiError, Error, RequestError};
 pub use filter::{FilterLiteral, TextSearchOptions};
@@ -476,11 +477,11 @@ impl Postgrest {
     /// let client = Postgrest::new("http://your.postgrest.endpoint");
     /// let query = client.from("table");
     /// ```
-    pub fn from<T>(&self, table: T) -> Builder
+    pub fn from<T>(&self, table: T) -> QueryBuilder
     where
         T: AsRef<str>,
     {
-        self.builder(join_url(&self.url, &[table.as_ref()]))
+        QueryBuilder::new(self.core(join_url(&self.url, &[table.as_ref()])))
     }
 
     /// Performs a stored procedure call with serializable `params`.
@@ -500,12 +501,15 @@ impl Postgrest {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn rpc<T, U>(&self, function: T, params: &U) -> Builder
+    pub fn rpc<T, U>(&self, function: T, params: &U) -> Builder<phase::Rpc>
     where
         T: AsRef<str>,
         U: Serialize + ?Sized,
     {
-        self.rpc_builder(function.as_ref()).json_body(params)
+        Builder::new(
+            self.rpc_core(function.as_ref()).json_body(params),
+            phase::Rpc,
+        )
     }
 
     /// Performs a stored procedure call with `params`, a JSON string.
@@ -518,20 +522,24 @@ impl Postgrest {
     /// let client = Postgrest::new("http://your.postgrest.endpoint");
     /// let query = client.rpc_raw("multiply", r#"{"a": 1, "b": 2}"#);
     /// ```
-    pub fn rpc_raw<T, U>(&self, function: T, params: U) -> Builder
+    pub fn rpc_raw<T, U>(&self, function: T, params: U) -> Builder<phase::Rpc>
     where
         T: AsRef<str>,
         U: Into<String>,
     {
-        self.rpc_builder(function.as_ref()).raw_body(params)
+        Builder::new(
+            self.rpc_core(function.as_ref()).raw_body(params),
+            phase::Rpc,
+        )
     }
 
-    fn rpc_builder(&self, function: &str) -> Builder {
-        self.builder(join_url(&self.url, &["rpc", function])).rpc()
+    fn rpc_core(&self, function: &str) -> Core {
+        self.core(join_url(&self.url, &["rpc", function]))
+            .with_method(reqwest::Method::POST)
     }
 
-    fn builder(&self, url: String) -> Builder {
-        let mut builder = Builder::with_headers(
+    fn core(&self, url: String) -> Core {
+        let mut builder = Core::with_headers(
             url,
             self.schema.clone(),
             self.headers.clone(),
@@ -637,6 +645,7 @@ mod tests {
         let result = Postgrest::new(REST_URL)
             .insert_header("apikey", "bad\nkey")
             .from("table")
+            .select("*")
             .build()
             .unwrap()
             .build();
@@ -654,7 +663,7 @@ mod tests {
         assert!(result.unwrap_err().is_builder());
     }
 
-    fn sent_url(builder: Builder) -> String {
+    fn sent_url<Op: phase::Operation>(builder: Builder<Op>) -> String {
         builder
             .build()
             .unwrap()
@@ -667,7 +676,11 @@ mod tests {
 
     #[test]
     fn into_http_carries_the_client_info() {
-        let (request, _) = Postgrest::new(REST_URL).from("users").into_http().unwrap();
+        let (request, _) = Postgrest::new(REST_URL)
+            .from("users")
+            .select("*")
+            .into_http()
+            .unwrap();
         let value = request.headers()["x-client-info"].to_str().unwrap();
         assert!(value.starts_with("postgrest-rs/"), "{value}");
     }
@@ -681,7 +694,7 @@ mod tests {
         ] {
             let client = Postgrest::new(base);
             assert_eq!(
-                sent_url(client.from("users")),
+                sent_url(client.from("users").delete()),
                 "http://localhost:3000/users"
             );
             assert_eq!(
@@ -699,7 +712,7 @@ mod tests {
             "https://ref.supabase.co/rest/v1//",
         ] {
             assert_eq!(
-                sent_url(Postgrest::new(base).from("users")),
+                sent_url(Postgrest::new(base).from("users").delete()),
                 "https://ref.supabase.co/rest/v1/users"
             );
         }
@@ -709,11 +722,11 @@ mod tests {
     fn table_and_function_names_are_percent_encoded() {
         let client = Postgrest::new(REST_URL);
         assert_eq!(
-            sent_url(client.from("my table")),
+            sent_url(client.from("my table").delete()),
             "http://localhost:3000/my%20table"
         );
         assert_eq!(
-            sent_url(client.from("a?b#c/d")),
+            sent_url(client.from("a?b#c/d").delete()),
             "http://localhost:3000/a%3Fb%23c%2Fd"
         );
         assert_eq!(

@@ -5,7 +5,11 @@ use std::{
     sync::Arc,
 };
 
-use crate::{Builder, builder::param_key};
+use crate::{
+    Builder,
+    builder::param_key,
+    phase::{Filterable, Format},
+};
 
 /// Options for [`Builder::text_search`]: the function that parses the query,
 /// and the text search configuration.
@@ -160,6 +164,7 @@ pub(crate) fn push_quoted(out: &mut String, value: &str) {
 /// let tag = "work, home";
 /// let query = client
 ///     .from("notes")
+///     .select("*")
 ///     .contains("tags", [tag])
 ///     .overlaps("during", "[2024-01-01,2024-02-01)");
 /// ```
@@ -212,7 +217,7 @@ array_literal!(
     [T: Display, const N: usize] &[T; N],
 );
 
-impl Builder {
+impl<Op: Filterable, F: Format> Builder<Op, F> {
     /// Filters on `column` with any PostgREST `operator`, such as `eq` or
     /// `isdistinct`: sends `column=operator.value`. `value` is any
     /// [`Display`] type and is sent as its text. PostgREST checks the
@@ -243,7 +248,7 @@ impl Builder {
         U: AsRef<str>,
         V: Display,
     {
-        self.queries.push((
+        self.core.queries.push((
             column.as_ref().into(),
             format!("{}.{value}", operator.as_ref()),
         ));
@@ -286,8 +291,8 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .not("name", "eq", "New Zealand")
     ///     .select("*")
+    ///     .not("name", "eq", "New Zealand")
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -319,8 +324,8 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .and("name.eq.New Zealand,or(id.gte.1,capital.is.null)")
     ///     .select("*")
+    ///     .and("name.eq.New Zealand,or(id.gte.1,capital.is.null)")
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -330,7 +335,8 @@ impl Builder {
     where
         T: AsRef<str>,
     {
-        self.queries
+        self.core
+            .queries
             .push(("and".to_string(), format!("({})", filters.as_ref())));
         self
     }
@@ -352,8 +358,8 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .or("name.eq.New Zealand,or(id.gte.1,capital.is.null)")
     ///     .select("*")
+    ///     .or("name.eq.New Zealand,or(id.gte.1,capital.is.null)")
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -388,7 +394,9 @@ impl Builder {
         U: AsRef<str>,
     {
         let key = param_key(Some(table.as_ref()), "or").into_owned();
-        self.queries.push((key, format!("({})", filters.as_ref())));
+        self.core
+            .queries
+            .push((key, format!("({})", filters.as_ref())));
         self
     }
 
@@ -403,8 +411,8 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .eq("name", "New Zealand")
     ///     .select("*")
+    ///     .eq("name", "New Zealand")
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -429,8 +437,8 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .neq("name", "China")
     ///     .select("*")
+    ///     .neq("name", "China")
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -455,8 +463,8 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .gt("id", 20)
     ///     .select("*")
+    ///     .gt("id", 20)
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -481,8 +489,8 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .gte("id", 20)
     ///     .select("*")
+    ///     .gte("id", 20)
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -507,8 +515,8 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .lt("id", 20)
     ///     .select("*")
+    ///     .lt("id", 20)
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -533,8 +541,8 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .lte("id", 20)
     ///     .select("*")
+    ///     .lte("id", 20)
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -559,15 +567,15 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .like("name", "%United%")
     ///     .select("*")
+    ///     .like("name", "%United%")
     ///     .execute()
     ///     .await?;
     ///
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .like("name", "%United States%")
     ///     .select("*")
+    ///     .like("name", "%United States%")
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -592,15 +600,15 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .ilike("name", "%United%")
     ///     .select("*")
+    ///     .ilike("name", "%United%")
     ///     .execute()
     ///     .await?;
     ///
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .ilike("name", "%united states%")
     ///     .select("*")
+    ///     .ilike("name", "%united states%")
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -626,7 +634,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("countries").like_all("name", ["%United%", "%s"]);
+    /// let query = client.from("countries").select("*").like_all("name", ["%United%", "%s"]);
     /// ```
     pub fn like_all<T, U, V>(self, column: T, patterns: U) -> Self
     where
@@ -682,7 +690,7 @@ impl Builder {
             .into_iter()
             .map(|pattern| like_pattern(pattern.as_ref()));
         let value = join_values(&format!("{operator}.{{"), patterns, '}', push_array_value);
-        self.queries.push((column.as_ref().into(), value));
+        self.core.queries.push((column.as_ref().into(), value));
         self
     }
 
@@ -695,7 +703,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("countries").regex("name", "^[A-C]");
+    /// let query = client.from("countries").select("*").regex("name", "^[A-C]");
     /// ```
     pub fn regex<T, U>(self, column: T, pattern: U) -> Self
     where
@@ -726,7 +734,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("users").is_distinct("status", "ONLINE");
+    /// let query = client.from("users").select("*").is_distinct("status", "ONLINE");
     /// ```
     pub fn is_distinct<T, U>(self, column: T, value: U) -> Self
     where
@@ -747,8 +755,8 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .is("name", "null")
     ///     .select("*")
+    ///     .is("name", "null")
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -776,22 +784,22 @@ impl Builder {
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .in_("name", vec!["China", "France"])
     ///     .select("*")
+    ///     .in_("name", vec!["China", "France"])
     ///     .execute()
     ///     .await?;
     ///
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("countries")
-    ///     .in_("capitals", vec!["Beijing,China", "Paris,France"])
     ///     .select("*")
+    ///     .in_("capitals", vec!["Beijing,China", "Paris,France"])
     ///     .execute()
     ///     .await?;
     ///
     /// let rows: Vec<serde_json::Value> = Postgrest::new("http://localhost:3000")
     ///     .from("recipes")
-    ///     .in_("food_supplies", vec!["carrot (big)", "carrot (small)"])
     ///     .select("*")
+    ///     .in_("food_supplies", vec!["carrot (big)", "carrot (small)"])
     ///     .execute()
     ///     .await?;
     /// # Ok(())
@@ -804,7 +812,7 @@ impl Builder {
         V: Display,
     {
         let list = join_values("in.(", values, ')', push_list_value);
-        self.queries.push((column.as_ref().into(), list));
+        self.core.queries.push((column.as_ref().into(), list));
         self
     }
 
@@ -817,7 +825,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("countries").not_in("name", ["China", "France"]);
+    /// let query = client.from("countries").select("*").not_in("name", ["China", "France"]);
     /// ```
     pub fn not_in<T, U, V>(mut self, column: T, values: U) -> Self
     where
@@ -826,7 +834,7 @@ impl Builder {
         V: Display,
     {
         let list = join_values("not.in.(", values, ')', push_list_value);
-        self.queries.push((column.as_ref().into(), list));
+        self.core.queries.push((column.as_ref().into(), list));
         self
     }
 
@@ -841,8 +849,8 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("notes").contains("tags", ["work", "a, b"]);
-    /// let query = client.from("users").contains("age_range", "[26,27)");
+    /// let query = client.from("notes").select("*").contains("tags", ["work", "a, b"]);
+    /// let query = client.from("users").select("*").contains("age_range", "[26,27)");
     /// ```
     pub fn contains<T, U>(self, column: T, value: U) -> Self
     where
@@ -863,8 +871,8 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("notes").contained_by("tags", ["work", "home"]);
-    /// let query = client.from("users").contained_by("age_range", "[0,10)");
+    /// let query = client.from("notes").select("*").contained_by("tags", ["work", "home"]);
+    /// let query = client.from("users").select("*").contained_by("age_range", "[0,10)");
     /// ```
     pub fn contained_by<T, U>(self, column: T, value: U) -> Self
     where
@@ -884,8 +892,8 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("notes").overlaps("tags", vec!["work", "home"]);
-    /// let query = client.from("users").overlaps("age_range", "[29,30)");
+    /// let query = client.from("notes").select("*").overlaps("tags", vec!["work", "home"]);
+    /// let query = client.from("users").select("*").overlaps("age_range", "[29,30)");
     /// ```
     pub fn overlaps<T, U>(self, column: T, value: U) -> Self
     where
@@ -905,7 +913,7 @@ impl Builder {
     /// use postgrest::Postgrest;
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("users").range_lt("age_range", "[20,25)");
+    /// let query = client.from("users").select("*").range_lt("age_range", "[20,25)");
     /// ```
     pub fn range_lt<T, U>(self, column: T, range: U) -> Self
     where
@@ -965,7 +973,7 @@ impl Builder {
     /// use postgrest::{Postgrest, TextSearchOptions};
     ///
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("users").text_search(
+    /// let query = client.from("users").select("*").text_search(
     ///     "catchphrase",
     ///     "fat -cat",
     ///     TextSearchOptions::default().websearch().config("english"),

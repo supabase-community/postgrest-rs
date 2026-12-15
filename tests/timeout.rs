@@ -34,7 +34,7 @@ async fn a_slow_response_times_out() {
 
     let client = Postgrest::new(server.uri()).timeout(Duration::from_millis(100));
 
-    assert_timeout(client.from("users").execute::<Value>().await);
+    assert_timeout(client.from("users").select("*").execute::<Value>().await);
 }
 
 #[tokio::test]
@@ -92,7 +92,7 @@ async fn an_attempt_that_times_out_is_not_retried() {
     let server = server_responding(slow_rows(Duration::from_secs(2))).await;
     let client = Postgrest::new(server.uri()).timeout(Duration::from_millis(300));
 
-    assert_timeout(client.from("users").execute::<Value>().await);
+    assert_timeout(client.from("users").select("*").execute::<Value>().await);
     assert_eq!(received(&server).await.len(), 1);
 }
 
@@ -105,7 +105,7 @@ async fn the_timeout_covers_the_waits_between_attempts() {
     let client = Postgrest::new(server.uri()).timeout(Duration::from_millis(1500));
 
     let start = Instant::now();
-    let result = client.from("users").execute::<Value>().await;
+    let result = client.from("users").select("*").execute::<Value>().await;
 
     let Err(Error::Api(error)) = result else {
         panic!("expected the 503, got {result:?}");
@@ -137,7 +137,7 @@ async fn the_token_renewal_shares_the_deadline() {
         .timeout(Duration::from_millis(450))
         .access_token(|| async { Ok::<_, std::io::Error>("token") });
 
-    assert_timeout(client.from("users").execute::<Value>().await);
+    assert_timeout(client.from("users").select("*").execute::<Value>().await);
     assert_eq!(received(&server).await.len(), 2);
 }
 
@@ -152,7 +152,7 @@ async fn the_access_token_callback_counts_toward_the_deadline() {
             Ok::<_, std::io::Error>("token")
         });
 
-    assert_timeout(client.from("users").execute::<Value>().await);
+    assert_timeout(client.from("users").select("*").execute::<Value>().await);
 }
 
 /// `Postgrest::timeout` replaces the timeout of a client passed to
@@ -168,6 +168,7 @@ async fn a_very_long_timeout_replaces_the_client_timeout() {
     let rows: Vec<Value> = Postgrest::with_client(server.uri(), client)
         .timeout(Duration::MAX)
         .from("users")
+        .select("*")
         .execute()
         .await
         .unwrap();

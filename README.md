@@ -85,6 +85,13 @@ reqwest version this crate uses.
 deserializes the JSON response into the type you ask for: `Vec<T>` for rows,
 `T` with `.single()`.
 
+`.from()` gives only the verbs: `select`, `insert`, `upsert`, `update` and
+`delete` (and `auth` and `retry`). The filters and the other methods come
+after the verb, and each verb has only the ones that PostgREST applies to
+it. A filter on an insert, or `ignore_duplicates` on an update, does not
+compile. The [`phase`](https://docs.rs/postgrest/latest/postgrest/phase/)
+module lists which verb has which methods.
+
 Writing rows from your own type:
 
 ```rust
@@ -104,8 +111,8 @@ let inserted: Vec<Country> = client
 
 let updated: Vec<Country> = client
     .from("countries")
-    .eq("name", "Germany")
     .update(&serde_json::json!({ "name": "Deutschland" }))
+    .eq("name", "Germany")
     .select("*")
     .execute()
     .await?;
@@ -116,8 +123,8 @@ Without `select`, PostgREST returns no rows. Execute the write as `()`:
 ```rust
 client
     .from("countries")
-    .eq("name", "Deutschland")
     .delete()
+    .eq("name", "Deutschland")
     .execute::<()>()
     .await?;
 ```
@@ -128,6 +135,7 @@ Finding one row: `.single()` fails unless exactly one row matches, and
 ```rust
 let country: Option<Country> = client
     .from("countries")
+    .select("*")
     .eq("id", "1")
     .maybe_single()
     .execute()
@@ -193,6 +201,7 @@ use postgrest::TextSearchOptions;
 
 let countries: Vec<Country> = client
     .from("countries")
+    .select("*")
     .eq("name", "New Zealand")                        // You can filter for equality...
     .gt("id", 20)
     .lt("id", 20)

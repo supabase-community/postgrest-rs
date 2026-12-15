@@ -16,12 +16,13 @@ use serde::{Deserialize, Serialize};
 
 use postgrest::{
     Builder, ExplainOptions, OrderOptions, PlanFormat, Postgrest, Returning, TextSearchOptions,
+    phase::{Format, Operation, Rpc, RpcGet, Select},
 };
 use reqwest::{Client, header::HeaderMap};
 use wiremock::{MockServer, Request, ResponseTemplate};
 
 /// A builder method that takes no arguments, such as `Builder::csv`.
-type Modifier = fn(Builder) -> Builder;
+type Modifier = fn(Builder<Select>) -> Builder<Select>;
 
 /// Starts a mock server that answers every request with `200 []`.
 async fn server() -> MockServer {
@@ -42,12 +43,15 @@ async fn received(server: &MockServer) -> Request {
 
 /// Sends the request that `make` builds from a client for the mock server,
 /// and returns it as the server received it.
-async fn sent(make: impl FnOnce(Postgrest) -> Builder) -> Request {
+async fn sent<Op: Operation, F: Format>(make: impl FnOnce(Postgrest) -> Builder<Op, F>) -> Request {
     sent_with(Client::new(), make).await
 }
 
 /// Like [`sent`], with a client that sends through `http`.
-async fn sent_with(http: Client, make: impl FnOnce(Postgrest) -> Builder) -> Request {
+async fn sent_with<Op: Operation, F: Format>(
+    http: Client,
+    make: impl FnOnce(Postgrest) -> Builder<Op, F>,
+) -> Request {
     let server = server().await;
     make(Postgrest::with_client(server.uri(), http))
         .send()
@@ -75,30 +79,36 @@ async fn url_is_the_url_that_is_sent() {
     let server = server().await;
     let client = Postgrest::new(server.uri())
         .access_token(|| async { Ok::<_, std::convert::Infallible>("token") });
-    let queries = [
-        client
-            .from("users")
-            .select("username")
-            .eq("status", "ONLINE")
-            .range(0, 9),
-        client.from("users").select("*").maybe_single(),
-        client
-            .rpc("add", &serde_json::json!({"a": 1, "b": 2}))
-            .get(),
-    ];
-    for query in queries {
-        let url = query.url().expect("the URL builds");
-        query.send().await.expect("request is sent");
-        let requests = server.received_requests().await.expect("recording is on");
-        // wiremock records the host as `localhost`, so compare the rest.
-        let sent = &requests.last().expect("a request").url;
-        let sent = match sent.query() {
-            Some(query) => format!("{}?{query}", sent.path()),
-            None => sent.path().to_owned(),
-        };
-        assert_eq!(url.path_and_query().map(|p| p.as_str()), Some(&*sent));
-        assert!(url.to_string().starts_with(&server.uri()), "{url}");
-    }
+    let table = client
+        .from("users")
+        .select("username")
+        .eq("status", "ONLINE")
+        .range(0, 9);
+    assert_url_is_sent(&server, table).await;
+    let maybe_single = client.from("users").select("*").maybe_single();
+    assert_url_is_sent(&server, maybe_single).await;
+    let rpc = client
+        .rpc("add", &serde_json::json!({"a": 1, "b": 2}))
+        .get();
+    assert_url_is_sent(&server, rpc).await;
+}
+
+/// Sends `query` and checks that `url()` is the URL that was sent.
+async fn assert_url_is_sent<Op: postgrest::phase::Operation>(
+    server: &MockServer,
+    query: postgrest::Builder<Op>,
+) {
+    let url = query.url().expect("the URL builds");
+    query.send().await.expect("request is sent");
+    let requests = server.received_requests().await.expect("recording is on");
+    // wiremock records the host as `localhost`, so compare the rest.
+    let sent = &requests.last().expect("a request").url;
+    let sent = match sent.query() {
+        Some(query) => format!("{}?{query}", sent.path()),
+        None => sent.path().to_owned(),
+    };
+    assert_eq!(url.path_and_query().map(|p| p.as_str()), Some(&*sent));
+    assert!(url.to_string().starts_with(&server.uri()), "{url}");
 }
 
 /// A bad header or a write body that fails to serialize does not go in the
@@ -128,6 +138,7 @@ async fn response_json_does_not_read_an_empty_error_as_no_rows() {
     let server = server_responding(ResponseTemplate::new(500)).await;
     let response = Postgrest::new(server.uri())
         .from("users")
+        .select("*")
         .send()
         .await
         .expect("request is sent");
@@ -146,6 +157,7 @@ async fn explain_without_db_plan_enabled_is_pgrst107() {
     let server = server_responding(ResponseTemplate::new(406).set_body_string(body)).await;
     let result = Postgrest::new(server.uri())
         .from("users")
+        .select("*")
         .explain()
         .execute::<serde_json::Value>()
         .await;
@@ -158,12 +170,12 @@ async fn explain_without_db_plan_enabled_is_pgrst107() {
 }
 
 #[tokio::test]
-async fn from_sends_a_plain_get() {
-    let request = sent(|client| client.from("users")).await;
+async fn select_star_sends_a_get() {
+    let request = sent(|client| client.from("users").select("*")).await;
 
     assert_eq!(request.method.as_str(), "GET");
     assert_eq!(request.url.path(), "/users");
-    assert_eq!(request.url.query(), None);
+    assert_eq!(request.url.query(), Some("select=*"));
     assert_eq!(header(&request, "accept"), Some("application/json"));
     for absent in [
         "content-type",
@@ -178,14 +190,14 @@ async fn from_sends_a_plain_get() {
 
 #[tokio::test]
 async fn from_percent_encodes_the_table_name() {
-    let request = sent(|client| client.from("my table")).await;
+    let request = sent(|client| client.from("my table").select("*")).await;
 
     assert_eq!(request.url.path(), "/my%20table");
 }
 
 #[tokio::test]
 async fn schema_sets_accept_profile_on_reads() {
-    let request = sent(|client| client.schema("personal").from("users")).await;
+    let request = sent(|client| client.schema("personal").from("users").select("*")).await;
 
     assert_eq!(header(&request, "accept-profile"), Some("personal"));
     assert_eq!(header(&request, "content-profile"), None);
@@ -206,6 +218,7 @@ async fn insert_header_and_auth_are_sent() {
             .insert_header("apikey", "anon-key")
             .from("users")
             .auth("jwt")
+            .select("*")
     })
     .await;
 
@@ -245,9 +258,9 @@ async fn read_modifiers_build_the_query() {
 
 #[tokio::test]
 async fn limit_sets_the_limit() {
-    let request = sent(|client| client.from("users").limit(3)).await;
+    let request = sent(|client| client.from("users").select("*").limit(3)).await;
 
-    assert_query(&request, &[("limit", "3")]);
+    assert_query(&request, &[("select", "*"), ("limit", "3")]);
 }
 
 /// Row numbers are `u64` on every target, also above `u32::MAX`, which a
@@ -255,9 +268,12 @@ async fn limit_sets_the_limit() {
 #[tokio::test]
 async fn row_numbers_are_u64() {
     let big = u64::from(u32::MAX) + 1;
-    let request = sent(|client| client.from("users").range(big, big + 9)).await;
+    let request = sent(|client| client.from("users").select("*").range(big, big + 9)).await;
 
-    assert_query(&request, &[("offset", "4294967296"), ("limit", "10")]);
+    assert_query(
+        &request,
+        &[("select", "*"), ("offset", "4294967296"), ("limit", "10")],
+    );
 }
 
 /// `like` and `ilike` only read their pattern, so a shared `Arc<str>`
@@ -268,12 +284,20 @@ async fn like_takes_any_str_pattern() {
     let request = sent(|client| {
         client
             .from("users")
+            .select("*")
             .like("name", &pattern)
             .ilike("name", pattern)
     })
     .await;
 
-    assert_query(&request, &[("name", "like.*son"), ("name", "ilike.*son")]);
+    assert_query(
+        &request,
+        &[
+            ("select", "*"),
+            ("name", "like.*son"),
+            ("name", "ilike.*son"),
+        ],
+    );
 }
 
 #[tokio::test]
@@ -281,6 +305,7 @@ async fn filters_build_the_query() {
     let request = sent(|client| {
         client
             .from("users")
+            .select("*")
             .not("status", "eq", "OFFLINE")
             .and("age.gte.18,age.lte.65")
             .or("id.eq.1,id.eq.2")
@@ -325,6 +350,7 @@ async fn filters_build_the_query() {
     assert_query(
         &request,
         &[
+            ("select", "*"),
             ("status", "not.eq.OFFLINE"),
             ("and", "(age.gte.18,age.lte.65)"),
             ("or", "(id.eq.1,id.eq.2)"),
@@ -364,6 +390,7 @@ async fn array_filters_quote_the_elements_of_a_list() {
     let request = sent(|client| {
         client
             .from("t")
+            .select("*")
             .contains("tags", ["a,b", "work}", "say \"hi\"", "null", "plain"])
             .contains("tags", &tags)
             .contains("tags", tags.as_slice())
@@ -381,6 +408,7 @@ async fn array_filters_quote_the_elements_of_a_list() {
     assert_query(
         &request,
         &[
+            ("select", "*"),
             ("tags", r#"cs.{"a,b","work}","say \"hi\"","null",plain}"#),
             ("tags", r#"cs.{"a,b","work}"}"#),
             ("tags", r#"cs.{"a,b","work}"}"#),
@@ -399,9 +427,12 @@ async fn array_filters_quote_the_elements_of_a_list() {
 
 #[tokio::test]
 async fn reserved_characters_in_values_are_percent_encoded() {
-    let request = sent(|client| client.from("users").eq("name", "a&b=c#d+e f")).await;
+    let request = sent(|client| client.from("users").select("*").eq("name", "a&b=c#d+e f")).await;
 
-    assert_eq!(request.url.query(), Some("name=eq.a%26b%3Dc%23d%2Be+f"));
+    assert_eq!(
+        request.url.query(),
+        Some("select=*&name=eq.a%26b%3Dc%23d%2Be+f")
+    );
 }
 
 /// A filter value is any `Display` type: a number, a bool or a string.
@@ -410,6 +441,7 @@ async fn filter_values_take_any_display_type() {
     let request = sent(|client| {
         client
             .from("t")
+            .select("*")
             .eq("a", 42)
             .neq("b", true)
             .gt("c", 1.5)
@@ -429,6 +461,7 @@ async fn filter_values_take_any_display_type() {
     assert_query(
         &request,
         &[
+            ("select", "*"),
             ("a", "eq.42"),
             ("b", "neq.true"),
             ("c", "gt.1.5"),
@@ -481,8 +514,8 @@ async fn a_later_on_conflict_replaces_the_earlier_one() {
     let request = sent(|client| {
         client
             .from("users")
-            .on_conflict("id")
             .upsert_raw(r#"{"id":1}"#)
+            .on_conflict("id")
             .on_conflict("name")
     })
     .await;
@@ -506,7 +539,7 @@ async fn a_later_select_replaces_the_earlier_one() {
 
 #[tokio::test]
 async fn update_patches_the_body() {
-    let request = sent(|client| client.from("users").eq("id", "1").update_raw(r#"{"a":2}"#)).await;
+    let request = sent(|client| client.from("users").update_raw(r#"{"a":2}"#).eq("id", "1")).await;
 
     assert_eq!(request.method.as_str(), "PATCH");
     assert_eq!(header(&request, "content-type"), Some("application/json"));
@@ -517,7 +550,7 @@ async fn update_patches_the_body() {
 
 #[tokio::test]
 async fn delete_sends_a_delete() {
-    let request = sent(|client| client.from("users").eq("id", "1").delete()).await;
+    let request = sent(|client| client.from("users").delete().eq("id", "1")).await;
 
     assert_eq!(request.method.as_str(), "DELETE");
     assert_eq!(header(&request, "prefer"), None);
@@ -528,7 +561,7 @@ async fn delete_sends_a_delete() {
 #[tokio::test]
 async fn select_on_a_write_asks_for_the_rows() {
     let after = sent(|client| client.from("users").insert_raw("{}").select("id")).await;
-    let before = sent(|client| client.from("users").select("id").insert_raw("{}")).await;
+    let before = sent(|client| client.from("users").insert_raw("{}").select("id")).await;
     for request in [after, before] {
         assert_eq!(header(&request, "prefer"), Some("return=representation"));
         assert_query(&request, &[("select", "id")]);
@@ -557,7 +590,7 @@ async fn count_methods_set_prefer_count() {
         ("estimated", Builder::estimated_count),
     ];
     for (count, make) in cases {
-        let request = sent(|client| make(client.from("users"))).await;
+        let request = sent(|client| make(client.from("users").select("*"))).await;
         assert_eq!(
             header(&request, "prefer"),
             Some(format!("count={count}").as_str())
@@ -577,16 +610,17 @@ async fn count_joins_the_other_prefer_parts() {
 
 #[tokio::test]
 async fn response_format_methods_set_accept() {
-    let cases: [(&str, Modifier); 4] = [
+    let cases: [(&str, Modifier); 3] = [
         ("application/vnd.pgrst.object+json", Builder::single),
-        ("text/csv", Builder::csv),
         ("application/geo+json", Builder::geojson),
         ("application/vnd.pgrst.plan+json", Builder::explain),
     ];
     for (accept, make) in cases {
-        let request = sent(|client| make(client.from("users"))).await;
+        let request = sent(|client| make(client.from("users").select("*"))).await;
         assert_eq!(header(&request, "accept"), Some(accept));
     }
+    let request = sent(|client| client.from("users").select("*").csv()).await;
+    assert_eq!(header(&request, "accept"), Some("text/csv"));
 }
 
 #[tokio::test]
@@ -599,7 +633,13 @@ async fn explain_with_options_sets_accept() {
         .buffers(true)
         .wal(true)
         .for_media_type("text/csv");
-    let request = sent(|client| client.from("users").explain_with_options(options)).await;
+    let request = sent(|client| {
+        client
+            .from("users")
+            .select("*")
+            .explain_with_options(options)
+    })
+    .await;
 
     assert_eq!(
         header(&request, "accept"),
@@ -648,7 +688,7 @@ async fn with_client_sends_through_the_given_client() {
     headers.insert("x-client", "custom".parse().unwrap());
     let http = Client::builder().default_headers(headers).build().unwrap();
 
-    let request = sent_with(http, |client| client.from("users")).await;
+    let request = sent_with(http, |client| client.from("users").select("*")).await;
 
     assert_eq!(header(&request, "x-client"), Some("custom"));
     assert_eq!(header(&request, "accept"), Some("application/json"));
@@ -665,6 +705,7 @@ async fn with_client_timeout_applies() {
 
     let error = Postgrest::with_client(server.uri(), http)
         .from("users")
+        .select("*")
         .send()
         .await
         .expect_err("the request times out");
@@ -699,6 +740,7 @@ async fn send_returns_an_error_status_as_a_response() {
 
     let resp = Postgrest::new(server.uri())
         .from("users")
+        .select("*")
         .send()
         .await
         .expect("request is sent");
@@ -719,18 +761,24 @@ struct User {
 #[tokio::test]
 async fn json_bodies_are_serialized() {
     let user = NewUser { name: "ann" };
-    type Make = fn(Builder, &NewUser) -> Builder;
-    let cases: [(&str, Option<&str>, Make); 3] = [
-        ("POST", None, Builder::insert::<NewUser>),
+    let cases = [
+        (
+            "POST",
+            None,
+            sent(|client| client.from("users").insert(&user)).await,
+        ),
         (
             "POST",
             Some("resolution=merge-duplicates"),
-            Builder::upsert::<NewUser>,
+            sent(|client| client.from("users").upsert(&user)).await,
         ),
-        ("PATCH", None, Builder::update::<NewUser>),
+        (
+            "PATCH",
+            None,
+            sent(|client| client.from("users").update(&user)).await,
+        ),
     ];
-    for (method, prefer, make) in cases {
-        let request = sent(|client| make(client.from("users"), &user)).await;
+    for (method, prefer, request) in cases {
         assert_eq!(request.method.as_str(), method);
         assert_eq!(header(&request, "prefer"), prefer);
         assert_eq!(header(&request, "content-type"), Some("application/json"));
@@ -761,12 +809,12 @@ async fn a_body_that_cannot_be_serialized_is_an_error_before_sending() {
 #[tokio::test]
 async fn a_string_body_is_an_error() {
     for make in [
-        |c: Postgrest| c.from("users").insert(r#"[{"id":1}]"#),
-        |c: Postgrest| c.from("users").upsert(r#"{"id":1}"#),
-        |c: Postgrest| c.from("users").update(&String::from("{}")),
-        |c: Postgrest| c.rpc("add", r#"{"a":1}"#),
+        |c: Postgrest| c.from("users").insert(r#"[{"id":1}]"#).build(),
+        |c: Postgrest| c.from("users").upsert(r#"{"id":1}"#).build(),
+        |c: Postgrest| c.from("users").update(&String::from("{}")).build(),
+        |c: Postgrest| c.rpc("add", r#"{"a":1}"#).build(),
     ] {
-        let result = make(Postgrest::new("http://localhost:1")).build();
+        let result = make(Postgrest::new("http://localhost:1"));
         let Err(postgrest::Error::Serialize(error)) = result else {
             panic!("expected a serialization error, got {result:?}");
         };
@@ -779,33 +827,17 @@ async fn a_string_body_is_an_error() {
 #[tokio::test]
 async fn a_scalar_body_is_an_error() {
     for make in [
-        |c: Postgrest| c.from("users").insert(&None::<serde_json::Value>),
-        |c: Postgrest| c.from("users").upsert(&42),
-        |c: Postgrest| c.from("users").update(&true),
-        |c: Postgrest| c.rpc("add", &()),
+        |c: Postgrest| c.from("users").insert(&None::<serde_json::Value>).build(),
+        |c: Postgrest| c.from("users").upsert(&42).build(),
+        |c: Postgrest| c.from("users").update(&true).build(),
+        |c: Postgrest| c.rpc("add", &()).build(),
     ] {
-        let result = make(Postgrest::new("http://localhost:1")).build();
+        let result = make(Postgrest::new("http://localhost:1"));
         let Err(postgrest::Error::Serialize(error)) = result else {
             panic!("expected a serialization error, got {result:?}");
         };
         assert!(error.to_string().contains("object or an array"), "{error}");
     }
-}
-
-#[tokio::test]
-async fn delete_drops_an_earlier_body() {
-    let request = sent(|client| client.from("users").insert_raw("{}").delete()).await;
-
-    assert_eq!(request.method.as_str(), "DELETE");
-    assert_eq!(body(&request), "");
-}
-
-#[tokio::test]
-async fn a_later_body_replaces_a_body_that_cannot_be_serialized() {
-    let bad = std::collections::BTreeMap::from([((1, 2), 3)]);
-    let request = sent(|client| client.from("users").insert(&bad).insert_raw("{}")).await;
-
-    assert_eq!(body(&request), "{}");
 }
 
 #[tokio::test]
@@ -862,6 +894,7 @@ async fn count_reads_the_total_of_content_range() {
         let server = server_responding(response).await;
         let resp = Postgrest::new(server.uri())
             .from("users")
+            .select("*")
             .send()
             .await
             .expect("request is sent");
@@ -877,14 +910,6 @@ async fn head_sends_a_head_request() {
 }
 
 #[tokio::test]
-async fn head_leaves_a_write_as_it_is() {
-    let request = sent(|client| client.from("users").head().delete()).await;
-    assert_eq!(request.method.as_str(), "DELETE");
-    let request = sent(|client| client.from("users").delete().head()).await;
-    assert_eq!(request.method.as_str(), "DELETE");
-}
-
-#[tokio::test]
 async fn execute_with_count_returns_the_rows_and_the_total() {
     let response = ResponseTemplate::new(200)
         .insert_header("Content-Range", "0-0/5")
@@ -894,6 +919,7 @@ async fn execute_with_count_returns_the_rows_and_the_total() {
 
     let (rows, total): (Vec<serde_json::Value>, _) = client
         .from("users")
+        .select("*")
         .exact_count()
         .execute_with_count()
         .await
@@ -903,6 +929,7 @@ async fn execute_with_count_returns_the_rows_and_the_total() {
 
     let (row, total): (Option<serde_json::Value>, _) = client
         .from("users")
+        .select("*")
         .exact_count()
         .maybe_single()
         .execute_with_count()
@@ -929,6 +956,7 @@ async fn filter_and_match_build_the_query() {
     let request = sent(|client| {
         client
             .from("users")
+            .select("*")
             .filter("status", "isdistinct", "ONLINE")
             .match_([("username", "supabot"), ("age", "3")])
     })
@@ -937,6 +965,7 @@ async fn filter_and_match_build_the_query() {
     assert_query(
         &request,
         &[
+            ("select", "*"),
             ("status", "isdistinct.ONLINE"),
             ("username", "eq.supabot"),
             ("age", "eq.3"),
@@ -1001,7 +1030,7 @@ async fn rpc_get_falls_back_to_post() {
         json!({"a": "fts(english).cat"}),
         json!({"a": "like(any).{a*}"}),
     ];
-    let reads: [Modifier; 2] = [Builder::get, Builder::head];
+    let reads: [fn(Builder<Rpc>) -> Builder<RpcGet>; 2] = [Builder::get, |b| b.head()];
     for params in cases {
         for read in reads {
             let request = sent(|client| read(client.rpc("f", &params))).await;
@@ -1013,9 +1042,18 @@ async fn rpc_get_falls_back_to_post() {
 }
 
 #[tokio::test]
-async fn get_leaves_a_table_request_as_it_is() {
-    let request = sent(|client| client.from("users").delete().get()).await;
-    assert_eq!(request.method.as_str(), "DELETE");
+async fn rpc_head_with_an_array_param_stays_post() {
+    let server = server_with_body(r#"[{"x":1}]"#).await;
+    let params = serde_json::json!({"a": [1]});
+    let result = Postgrest::new(server.uri())
+        .rpc("f", &params)
+        .head()
+        .execute::<()>()
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    let request = received(&server).await;
+    assert_eq!(request.method.as_str(), "POST");
+    assert_eq!(body(&request), params.to_string());
 }
 
 #[tokio::test]

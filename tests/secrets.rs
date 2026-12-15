@@ -19,7 +19,7 @@ fn client() -> Postgrest {
 #[test]
 fn debug_hides_header_values() {
     let client = client();
-    let builder = client.from("rls_notes").auth(RLS_TESTER_JWT);
+    let builder = client.from("rls_notes").auth(RLS_TESTER_JWT).select("*");
     let with_token = client.clone().auth(RLS_TESTER_JWT);
 
     let debug = format!("{client:?} {builder:?} {client:#?} {builder:#?} {with_token:?}");
@@ -30,7 +30,7 @@ fn debug_hides_header_values() {
 
 #[test]
 fn debug_keeps_header_names() {
-    let builder = client().from("rls_notes").auth(RLS_TESTER_JWT);
+    let builder = client().from("rls_notes").auth(RLS_TESTER_JWT).select("*");
 
     let debug = format!("{builder:?}");
 

@@ -49,8 +49,8 @@ async fn a_dry_run_returns_the_rows_and_writes_nothing() {
     let delete = || {
         client
             .from("users")
-            .eq("username", username)
             .delete()
+            .eq("username", username)
             .execute::<()>()
     };
     delete().await.unwrap();
@@ -85,9 +85,9 @@ async fn a_dry_run_keeps_the_earlier_requests() {
     let username = "dry-run-parent";
     let message = "dry-run-child";
     let clean_up = || async {
-        let messages = client.from("messages").eq("message", message).delete();
+        let messages = client.from("messages").delete().eq("message", message);
         messages.execute::<()>().await.unwrap();
-        let users = client.from("users").eq("username", username).delete();
+        let users = client.from("users").delete().eq("username", username);
         users.execute::<()>().await.unwrap();
     };
     clean_up().await;

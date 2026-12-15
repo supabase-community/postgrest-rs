@@ -157,8 +157,8 @@ async fn upsert_nonexisting() -> Result<(), Box<dyn Error>> {
     let username = "client-upsert-new";
     client
         .from("users")
-        .eq("username", username)
         .delete()
+        .eq("username", username)
         .execute::<()>()
         .await?;
     let resp = client
@@ -183,8 +183,8 @@ async fn update() -> Result<(), Box<dyn Error>> {
     with_user(username).await?;
     let resp = client
         .from("users")
-        .eq("username", username)
         .update_raw(r#"{"data": {"updated": true}}"#)
+        .eq("username", username)
         .select("*")
         .execute_raw()
         .await?;
@@ -206,8 +206,8 @@ async fn delete() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let resp = client
         .from("messages")
-        .neq("username", "supabot")
         .delete()
+        .neq("username", "supabot")
         .execute_raw()
         .await?;
     let status = resp.status();
@@ -397,8 +397,8 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
     let client = Postgrest::new(REST_URL);
     let update = client
         .from("messages")
-        .eq("message", "no such message")
         .update_raw(r#"{"message": "still none"}"#)
+        .eq("message", "no such message")
         .exact_count()
         .execute_raw()
         .await?;
@@ -407,8 +407,8 @@ async fn update_and_delete_with_count() -> Result<(), Box<dyn Error>> {
 
     let delete = client
         .from("messages")
-        .eq("message", "no such message")
         .delete()
+        .eq("message", "no such message")
         .exact_count()
         .execute_raw()
         .await?;
@@ -459,6 +459,7 @@ async fn invalid_auth_token_is_an_execute_error() {
     let result = Postgrest::new(REST_URL)
         .from("users")
         .auth("bad\ntoken")
+        .select("*")
         .execute_raw()
         .await;
 
@@ -713,6 +714,7 @@ async fn rpc_head_that_falls_back_to_post_returns_only_the_count() -> Result<(),
     // on the same pooled connection can fail with `IncompleteMessage`.
     let ((), online) = Postgrest::new(REST_URL)
         .from("users")
+        .select("*")
         .eq("status", "ONLINE")
         .in_("username", seed)
         .exact_count()
@@ -827,7 +829,12 @@ async fn url_gets_the_rows_of_the_query() -> Result<(), Box<dyn Error>> {
 /// that error into an empty page.
 #[tokio::test]
 async fn a_range_past_the_end() -> Result<(), Box<dyn Error>> {
-    let page = || Postgrest::new(REST_URL).from("channels").range(100, 109);
+    let page = || {
+        Postgrest::new(REST_URL)
+            .from("channels")
+            .select("*")
+            .range(100, 109)
+    };
 
     let rows: Vec<Value> = page().execute().await?;
     assert!(rows.is_empty());

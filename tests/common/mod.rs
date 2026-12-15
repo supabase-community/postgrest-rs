@@ -28,6 +28,7 @@ pub fn api_error<T: Debug>(result: postgrest::Result<T>) -> ApiError {
 pub async fn postgrest_major() -> u32 {
     let resp = postgrest::Postgrest::new(REST_URL)
         .from("channels")
+        .select("*")
         .send()
         .await
         .expect("PostgREST is reachable");
