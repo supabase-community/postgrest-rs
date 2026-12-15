@@ -159,6 +159,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `csv()` docs say that an embed is one cell of JSON, and that a spread
+  embed (`...table(columns)`, PostgREST 11 or later) gives flat columns
+  ([#192](https://github.com/supabase-community/postgrest-rs/issues/192)).
 - The `dry_run()` docs say that it rolls back only its own request, not the
   requests sent before it
   ([#191](https://github.com/supabase-community/postgrest-rs/issues/191)).
