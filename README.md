@@ -205,8 +205,8 @@ let countries: Vec<Country> = client
     .neq("name", "China")
     .text_search("phrase", "The Fat Cats",            // ...do full text search...
         TextSearchOptions::default().websearch().config("english"))
-    .contains("languages", "{en,de}")
-    .contained_by("languages", "{en,de,fr}")
+    .contains("languages", ["en", "de"])              // a list is quoted for you
+    .contained_by("languages", ["en", "de", "fr"])
     .overlaps("population_range", "[100,500)")
     .range_lt("population_range", "[100,500)")        // ...and range operations!
     .range_gt("population_range", "[100,500)")        // Find out more about the filters at:

@@ -285,6 +285,48 @@ async fn filters_build_the_query() {
     );
 }
 
+/// `contains`, `contained_by` and `overlaps` quote each element of a list,
+/// as `in_` does. A string is still a raw literal.
+#[tokio::test]
+async fn array_filters_quote_the_elements_of_a_list() {
+    let tags = vec!["a,b".to_string(), "work}".to_string()];
+    let letters = ["x".to_string()];
+    let request = sent(|client| {
+        client
+            .from("t")
+            .contains("tags", ["a,b", "work}", "say \"hi\"", "null", "plain"])
+            .contains("tags", &tags)
+            .contains("tags", tags.as_slice())
+            .contains("tags", &letters)
+            .contains("tags", letters)
+            .contained_by("tags", vec![1, 2])
+            .overlaps("tags", tags.clone())
+            .overlaps("tags", Vec::<String>::new())
+            .contains("tags", "{a,b}")
+            .contains("data", String::from(r#"{"a":1}"#))
+            .overlaps("range", std::borrow::Cow::Borrowed("[1,5)"))
+            .overlaps("range", std::sync::Arc::<str>::from("[2,3)"))
+    })
+    .await;
+    assert_query(
+        &request,
+        &[
+            ("tags", r#"cs.{"a,b","work}","say \"hi\"","null",plain}"#),
+            ("tags", r#"cs.{"a,b","work}"}"#),
+            ("tags", r#"cs.{"a,b","work}"}"#),
+            ("tags", "cs.{x}"),
+            ("tags", "cs.{x}"),
+            ("tags", "cd.{1,2}"),
+            ("tags", r#"ov.{"a,b","work}"}"#),
+            ("tags", "ov.{}"),
+            ("tags", "cs.{a,b}"),
+            ("data", r#"cs.{"a":1}"#),
+            ("range", "ov.[1,5)"),
+            ("range", "ov.[2,3)"),
+        ],
+    );
+}
+
 #[tokio::test]
 async fn reserved_characters_in_values_are_percent_encoded() {
     let request = sent(|client| client.from("users").eq("name", "a&b=c#d+e f")).await;
