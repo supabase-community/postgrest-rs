@@ -159,6 +159,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Builder::url()` returns the URL that the request is sent to, as an
+  `http::Uri`. It works with an `access_token` callback, which `build()`
+  and `into_http()` refuse
+  ([#188](https://github.com/supabase-community/postgrest-rs/issues/188)).
 - The `csv()` docs say that an embed is one cell of JSON, and that a spread
   embed (`...table(columns)`, PostgREST 11 or later) gives flat columns
   ([#192](https://github.com/supabase-community/postgrest-rs/issues/192)).
