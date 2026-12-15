@@ -123,7 +123,7 @@ impl Error {
     ///
     /// # async fn run() {
     /// # let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let result = client.from("users").eq("username", "supabot").single().execute::<serde_json::Value>().await;
+    /// let result = client.from("users").select("*").eq("username", "supabot").single().execute::<serde_json::Value>().await;
     /// if let Err(error) = &result {
     ///     if error.code() == Some(codes::NOT_ONE_ROW) {
     ///         println!("no such user");

@@ -2,6 +2,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fmt,
+    marker::PhantomData,
     sync::Arc,
     time::Duration,
 };
@@ -13,8 +14,16 @@ use serde::{
 use serde_json::{Map, Value};
 
 use crate::{
-    Decoder, Error, Response, access_token::AccessToken, deadline::Deadline,
-    decode::check_rollback, filter::push_quoted, retry,
+    Decoder, Error, Response,
+    access_token::AccessToken,
+    deadline::Deadline,
+    decode::check_rollback,
+    filter::push_quoted,
+    phase::{
+        Csv, Delete, Format, Insert, Json, MaxAffected, NewRows, Operation, Paginated, Rpc, RpcGet,
+        Select, Update, Upsert, Write,
+    },
+    retry,
 };
 use reqwest::{
     Client, Method, RequestBuilder,
@@ -85,13 +94,49 @@ impl Headers {
     }
 }
 
+/// The verbs of a table: [`select`](QueryBuilder::select),
+/// [`insert`](QueryBuilder::insert), [`upsert`](QueryBuilder::upsert),
+/// [`update`](QueryBuilder::update) and [`delete`](QueryBuilder::delete).
+/// [`Postgrest::from`](crate::Postgrest::from) returns it.
+///
+/// Each verb returns a [`Builder`] in its phase, which has the filters and
+/// the modifiers that apply to it. See [`phase`](crate::phase).
+#[derive(Clone, Debug)]
+#[must_use = "a QueryBuilder sends nothing: pick a verb with select, insert, upsert, update or delete"]
+pub struct QueryBuilder {
+    core: Core,
+}
+
 /// Builds one request: filters, modifiers and the body. Send it with
 /// [`Builder::execute`] to get a typed result, with [`Builder::execute_raw`]
 /// or [`Builder::send`] to get the response, or get the `reqwest` request with
 /// [`Builder::build`].
+///
+/// `Op` is the phase of the request, such as [`Select`] or [`Insert`]: it
+/// decides which methods the builder has. `F` is the format of the response:
+/// [`Json`], or [`Csv`] after [`Builder::csv`]. See [`phase`](crate::phase).
 #[derive(Clone, Debug)]
 #[must_use = "a Builder sends nothing until you call `execute`, `execute_with_count`, `execute_raw` or `send`, or turn it into a request with `build` or `into_http`"]
-pub struct Builder {
+pub struct Builder<Op, F = Json> {
+    pub(crate) core: Core,
+    op: Op,
+    format: PhantomData<F>,
+}
+
+impl<Op, F> Builder<Op, F> {
+    pub(crate) fn new(core: Core, op: Op) -> Self {
+        Builder {
+            core,
+            op,
+            format: PhantomData,
+        }
+    }
+}
+
+/// The state that every phase shares.
+#[derive(Clone, Debug)]
+pub(crate) struct Core {
+    /// Set by the verb; `get` and `head` on a function call set `GET`.
     method: Method,
     url: String,
     schema: Option<String>,
@@ -108,8 +153,6 @@ pub struct Builder {
     strip_nulls: bool,
     /// Set by `head`: `build` sends a read as `HEAD`.
     head: bool,
-    /// Set by `Postgrest::rpc`.
-    rpc: bool,
     /// The callback of `Postgrest::access_token`, until `auth` sets a token
     /// for this request.
     pub(crate) access_token: Option<AccessToken>,
@@ -127,10 +170,6 @@ pub struct Builder {
 #[derive(Clone, Debug, Default)]
 struct Prefer {
     return_: Option<&'static str>,
-    /// Set by `upsert` only.
-    resolution: Option<&'static str>,
-    /// Set by `ignore_duplicates`; replaces an upsert's resolution.
-    ignore_duplicates: bool,
     missing: Option<&'static str>,
     count: Option<&'static str>,
     /// Set by `max_affected`; sent with `handling=strict`.
@@ -144,18 +183,17 @@ impl Prefer {
     /// request that can `limit` changes sends `max_affected`. A write with
     /// `select_rows` (a `select` on a table write) asks for the written rows,
     /// unless `return_` says otherwise; without either, PostgREST's default
-    /// (no rows) applies.
-    fn header_value(&self, is_read: bool, limit: bool, select_rows: bool) -> Option<HeaderValue> {
+    /// (no rows) applies. `resolution` is an upsert's.
+    fn header_value(
+        &self,
+        is_read: bool,
+        limit: bool,
+        select_rows: bool,
+        resolution: Option<&'static str>,
+    ) -> Option<HeaderValue> {
         let return_ = self
             .return_
             .or(select_rows.then(|| Returning::Representation.prefer()));
-        let resolution = self.resolution.map(|r| {
-            if self.ignore_duplicates {
-                "ignore-duplicates"
-            } else {
-                r
-            }
-        });
         let max_affected = self.max_affected.filter(|_| limit);
         let max_affected_text = max_affected.map(|n| n.to_string());
         let parts = [
@@ -409,16 +447,16 @@ impl ExplainOptions {
     }
 }
 
-impl Builder {
-    /// Creates a `Builder` for a `url` that is already joined, such as the
-    /// ones `Postgrest::from` and `Postgrest::rpc` build.
+impl Core {
+    /// Creates the state of a request to a `url` that is already joined,
+    /// such as the ones `Postgrest::from` and `Postgrest::rpc` build.
     pub(crate) fn with_headers(
         url: String,
         schema: Option<String>,
         headers: Headers,
         client: Client,
     ) -> Self {
-        let mut builder = Builder {
+        let mut builder = Core {
             method: Method::GET,
             url,
             schema,
@@ -429,7 +467,6 @@ impl Builder {
             maybe_single: false,
             strip_nulls: false,
             head: false,
-            rpc: false,
             access_token: None,
             timeout: None,
             retry: true,
@@ -442,6 +479,136 @@ impl Builder {
         builder
     }
 
+    /// Sets the HTTP method of a verb.
+    pub(crate) fn with_method(mut self, method: Method) -> Self {
+        self.method = method;
+        self
+    }
+
+    fn with_token(&mut self, token: &str) {
+        self.headers.insert_bearer(token);
+    }
+
+    fn auth(&mut self, token: &str) {
+        // A token for this request takes precedence over the callback of
+        // `Postgrest::access_token`.
+        self.access_token = None;
+        self.with_token(token);
+    }
+
+    /// Appends a term to the order param of `table` (or the main table), so
+    /// chained order calls send one param instead of duplicates.
+    fn append_order(&mut self, table: Option<&str>, column: &str, options: OrderOptions) {
+        let key = param_key(table, "order");
+        let term = options.term(column);
+        match self.query_mut(&key) {
+            Some(existing) => {
+                existing.push(',');
+                existing.push_str(&term);
+            }
+            None => self.queries.push((key.into_owned(), term)),
+        }
+    }
+
+    /// The value of the first `key` query param, if there is one.
+    fn query_mut(&mut self, key: &str) -> Option<&mut String> {
+        self.queries
+            .iter_mut()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+    }
+
+    /// Sets the `key` query param, replacing any earlier value.
+    fn set_query(&mut self, key: &str, value: String) {
+        match self.query_mut(key) {
+            Some(existing) => *existing = value,
+            None => self.queries.push((key.to_owned(), value)),
+        }
+    }
+
+    fn set_range(&mut self, table: Option<&str>, low: u64, high: u64) {
+        let count = if high < low {
+            0
+        } else {
+            (high - low).saturating_add(1)
+        };
+        self.set_query(&param_key(table, "offset"), low.to_string());
+        self.set_query(&param_key(table, "limit"), count.to_string());
+    }
+
+    /// Whether the request only reads (`GET` or `HEAD`).
+    fn is_read(&self) -> bool {
+        matches!(self.method, Method::GET | Method::HEAD)
+    }
+
+    /// Sets the response format. Every format method goes through here, so
+    /// a later one replaces [`Builder::maybe_single`].
+    fn set_accept(&mut self, value: HeaderValue) {
+        self.headers.map.insert("Accept", value);
+        self.maybe_single = false;
+    }
+
+    /// Sends the `columns` param for an array of rows, so PostgREST writes
+    /// every key of every row, not only the keys of the first row.
+    fn with_columns(mut self) -> Self {
+        if let Some(columns) = self
+            .body
+            .as_ref()
+            .and_then(|b| b.as_ref().ok())
+            .and_then(|b| columns_of(b))
+        {
+            self.set_query("columns", columns);
+        }
+        self
+    }
+
+    /// Sets the body to `body` serialized as JSON, or keeps the error for
+    /// `build`.
+    pub(crate) fn json_body<T>(mut self, body: &T) -> Self
+    where
+        T: Serialize + ?Sized,
+    {
+        let body = serde_json::to_string(body).and_then(|json| {
+            // Rows and parameters are a JSON object or array. PostgREST takes
+            // any other body as no rows and answers with a success, so
+            // without this check the write would do nothing and report no
+            // error.
+            match json.as_bytes().first() {
+                Some(b'{' | b'[') => Ok(json),
+                // A `&str` is serialized as a JSON string: almost always a
+                // JSON text meant for a `_raw` method, as in 1.x.
+                Some(b'"') => Err(serde::ser::Error::custom(
+                    "the body is a string, not an object or an array of rows or parameters; \
+                     for a JSON text, use insert_raw, upsert_raw, update_raw or rpc_raw",
+                )),
+                _ => Err(serde::ser::Error::custom(
+                    "the body is not an object or an array of rows or parameters",
+                )),
+            }
+        });
+        self.body = Some(body.map_err(Arc::new));
+        self
+    }
+
+    pub(crate) fn raw_body(mut self, body: impl Into<String>) -> Self {
+        self.body = Some(Ok(body.into()));
+        self
+    }
+
+    /// Sends a function call as a read, unless a param cannot travel in the
+    /// query string: then it stays a `POST`.
+    fn read_rpc(&mut self) {
+        let fits = match &self.body {
+            Some(Ok(body)) => params_fit_query(body),
+            _ => true,
+        };
+        if fits {
+            self.method = Method::GET;
+        }
+    }
+}
+
+impl<Op: Operation, F: Format> Builder<Op, F> {
     /// Turns automatic retries on or off for this request, in place of the
     /// client's [`Postgrest::retry`](crate::Postgrest::retry) switch, which
     /// says which requests retry and how.
@@ -455,7 +622,7 @@ impl Builder {
     /// let query = client.from("table").select("*").retry(false);
     /// ```
     pub fn retry(mut self, enabled: bool) -> Self {
-        self.retry = enabled;
+        self.core.retry = enabled;
         self
     }
 
@@ -473,20 +640,14 @@ impl Builder {
     /// let client = Postgrest::new("https://your.postgrest.endpoint");
     /// let query = client
     ///     .from("table")
+    ///     .select("*")
     ///     .auth("supers.ecretjw.ttoken");
     /// ```
     pub fn auth<T>(mut self, token: T) -> Self
     where
         T: AsRef<str>,
     {
-        // A token for this request takes precedence over the callback of
-        // `Postgrest::access_token`.
-        self.access_token = None;
-        self.with_token(token.as_ref())
-    }
-
-    fn with_token(mut self, token: &str) -> Self {
-        self.headers.insert_bearer(token);
+        self.core.auth(token.as_ref());
         self
     }
 
@@ -588,7 +749,7 @@ impl Builder {
     where
         T: Into<String>,
     {
-        self.set_query("select", columns.into());
+        self.core.set_query("select", columns.into());
         self
     }
 
@@ -615,7 +776,7 @@ impl Builder {
     where
         T: AsRef<str>,
     {
-        self.append_order(None, column.as_ref(), options);
+        self.core.append_order(None, column.as_ref(), options);
         self
     }
 
@@ -638,217 +799,13 @@ impl Builder {
         T: AsRef<str>,
         U: AsRef<str>,
     {
-        self.append_order(Some(table.as_ref()), column.as_ref(), options);
-        self
-    }
-
-    /// Appends a term to the order param of `table` (or the main table), so
-    /// chained order calls send one param instead of duplicates.
-    fn append_order(&mut self, table: Option<&str>, column: &str, options: OrderOptions) {
-        let key = param_key(table, "order");
-        let term = options.term(column);
-        match self.query_mut(&key) {
-            Some(existing) => {
-                existing.push(',');
-                existing.push_str(&term);
-            }
-            None => self.queries.push((key.into_owned(), term)),
-        }
-    }
-
-    /// The value of the first `key` query param, if there is one.
-    fn query_mut(&mut self, key: &str) -> Option<&mut String> {
-        self.queries
-            .iter_mut()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v)
-    }
-
-    /// Sets the `key` query param, replacing any earlier value.
-    fn set_query(&mut self, key: &str, value: String) {
-        match self.query_mut(key) {
-            Some(existing) => *existing = value,
-            None => self.queries.push((key.to_owned(), value)),
-        }
-    }
-
-    /// Limits the result to `count` rows, with the `limit` query parameter.
-    /// A later call replaces an earlier one.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .select("*")
-    ///     .limit(20);
-    /// ```
-    pub fn limit(mut self, count: u64) -> Self {
-        self.set_query("limit", count.to_string());
-        self
-    }
-
-    /// Limits the rows of the referenced (embedded) `table` to `count`, like
-    /// [`Builder::limit`] for the main table.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("countries")
-    ///     .select("name, cities(name)")
-    ///     .referenced_limit("cities", 1);
-    /// ```
-    pub fn referenced_limit<T>(mut self, table: T, count: u64) -> Self
-    where
-        T: AsRef<str>,
-    {
-        self.set_query(&param_key(Some(table.as_ref()), "limit"), count.to_string());
-        self
-    }
-
-    /// Limits the result to the rows from `low` to `high`, inclusive and
-    /// counted from 0, with the `offset` and `limit` query parameters.
-    ///
-    /// If `high` is below `low`, this sends `limit=0` and PostgREST rejects
-    /// the request (`416`, `PGRST103`).
-    ///
-    /// # A range past the end
-    ///
-    /// A range that starts after the last row returns no rows. But with
-    /// [`Builder::exact_count`], PostgREST knows the last row and rejects
-    /// the range instead: [`Builder::execute`] returns [`Error::Api`] with
-    /// status `416`, and the code [`codes::RANGE_NOT_SATISFIABLE`]
-    /// (`PGRST103`) when the response has a body. A [`Builder::head`]
-    /// response has none, so check the status. For pagination with an exact
-    /// count, read that error as an empty page, as in the second example.
-    ///
-    /// [`Builder::planned_count`] and [`Builder::estimated_count`] compare
-    /// the range with an estimate of the total, so their `416` can come
-    /// before the real end, and does not mean that no rows are left.
-    ///
-    /// [`codes::RANGE_NOT_SATISFIABLE`]: crate::codes::RANGE_NOT_SATISFIABLE
-    ///
-    /// # Examples
-    ///
-    /// This retrieves the 2nd to 5th entries in the result:
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .select("*")
-    ///     .range(1, 4);
-    /// ```
-    ///
-    /// This retrieves page `page` of 10 rows, and the total:
-    /// ```
-    /// use postgrest::{Postgrest, http::StatusCode};
-    ///
-    /// # async fn run(page: u64) -> postgrest::Result<()> {
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let result = client
-    ///     .from("users")
-    ///     .select("*")
-    ///     .range(page * 10, page * 10 + 9)
-    ///     .exact_count()
-    ///     .execute_with_count::<Vec<serde_json::Value>>()
-    ///     .await;
-    /// let past_the_end = |error: &postgrest::Error| {
-    ///     error.api().map(|e| e.status) == Some(StatusCode::RANGE_NOT_SATISFIABLE)
-    /// };
-    /// let (rows, total) = match result {
-    ///     Err(error) if past_the_end(&error) => (Vec::new(), None),
-    ///     result => result?,
-    /// };
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn range(mut self, low: u64, high: u64) -> Self {
-        self.set_range(None, low, high);
-        self
-    }
-
-    /// Limits the rows of the referenced (embedded) `table` to the rows from
-    /// `low` to `high`, like [`Builder::range`] for the main table.
-    ///
-    /// If `high` is below `low`, each embedded list is empty: PostgREST
-    /// does not reject the request as it does for the main table.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("countries")
-    ///     .select("name, cities(name)")
-    ///     .referenced_range("cities", 0, 9);
-    /// ```
-    pub fn referenced_range<T>(mut self, table: T, low: u64, high: u64) -> Self
-    where
-        T: AsRef<str>,
-    {
-        self.set_range(Some(table.as_ref()), low, high);
-        self
-    }
-
-    fn set_range(&mut self, table: Option<&str>, low: u64, high: u64) {
-        let count = if high < low {
-            0
-        } else {
-            (high - low).saturating_add(1)
-        };
-        self.set_query(&param_key(table, "offset"), low.to_string());
-        self.set_query(&param_key(table, "limit"), count.to_string());
-    }
-
-    /// Sends a read as a `HEAD` request: the response has the headers of
-    /// the read, such as the count of [`Builder::exact_count`], but no rows.
-    /// An insert, upsert, update or delete is sent as it is. An RPC is sent
-    /// with its params in the query string, as with [`Builder::get`]; when a
-    /// param cannot travel there, the call stays a `POST`, and
-    /// [`Builder::execute`] does not read the rows it returns.
-    ///
-    /// The empty body has no rows: a `Vec<T>` is empty, an `Option<T>` is
-    /// `None`, and `()` ignores it.
-    ///
-    /// An error response has no body either, so its [`Error::Api`]
-    /// has the status but no PostgREST code or message.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// # async fn run() -> postgrest::Result<()> {
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let ((), total) = client
-    ///     .from("users")
-    ///     .select("*")
-    ///     .exact_count()
-    ///     .head()
-    ///     .execute_with_count()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn head(mut self) -> Self {
-        self.head = true;
-        self.read_rpc();
+        self.core
+            .append_order(Some(table.as_ref()), column.as_ref(), options);
         self
     }
 
     fn count(mut self, method: &'static str) -> Self {
-        self.prefer.count = Some(method);
+        self.core.prefer.count = Some(method);
         self
     }
 
@@ -908,94 +865,6 @@ impl Builder {
         self.count("estimated")
     }
 
-    /// Retrieves only one row from the result.
-    ///
-    /// On an insert, upsert, update or delete, add [`Builder::select`] to get
-    /// the row: without it, PostgREST returns no body.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .select("*")
-    ///     .single();
-    /// ```
-    pub fn single(mut self) -> Self {
-        self.set_accept(HeaderValue::from_static(OBJECT_JSON));
-        self
-    }
-
-    /// Whether `max_affected` applies: an update, a delete or a `POST` RPC.
-    fn can_limit(&self) -> bool {
-        matches!(self.method, Method::PATCH | Method::DELETE) || (self.rpc && !self.is_read())
-    }
-
-    /// Whether the request only reads (`GET` or `HEAD`).
-    fn is_read(&self) -> bool {
-        matches!(self.method, Method::GET | Method::HEAD)
-    }
-
-    /// Sets the response format. Every format method goes through here, so
-    /// a later one replaces [`Builder::maybe_single`].
-    fn set_accept(&mut self, value: HeaderValue) {
-        self.headers.map.insert("Accept", value);
-        self.maybe_single = false;
-    }
-
-    /// Retrieves at most one row: like [`Builder::single`], but with no row
-    /// [`Builder::execute`] returns JSON `null` instead of an error. Read it
-    /// as an `Option`.
-    ///
-    /// More than one row is still [`Error::Api`] (`406`,
-    /// `PGRST116`).
-    ///
-    /// A read, and any function call, keeps the usual `Accept`, sends
-    /// `limit=2` unless you set a limit, and counts its rows from the
-    /// `Content-Range` header, as the maybe_single_row spec says. A function
-    /// that returns one array is one row: that array, except that an array
-    /// of one element reads as the element, since it cannot be told apart
-    /// from a set of one row. A `HEAD` request with more than one row is the
-    /// error too. A function call is counted on the client, so a change it
-    /// makes is not rolled back. [`Builder::execute_raw`] and
-    /// [`Builder::send`] return the response as it is.
-    /// An insert, update or delete asks PostgREST for one object, as
-    /// [`Builder::single`] does, so PostgREST rolls back a change to more
-    /// than one row. Add [`Builder::select`] to get the row: without it, the
-    /// result is `None` whether or not a row changed.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    /// use serde::Deserialize;
-    ///
-    /// #[derive(Deserialize)]
-    /// struct User {
-    ///     username: String,
-    /// }
-    ///
-    /// # async fn run() -> postgrest::Result<()> {
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let user: Option<User> = client
-    ///     .from("users")
-    ///     .select("username")
-    ///     .eq("username", "supabot")
-    ///     .maybe_single()
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn maybe_single(mut self) -> Self {
-        self.set_accept(HeaderValue::from_static(JSON));
-        self.maybe_single = true;
-        self
-    }
-
     /// Runs the request and rolls it back (`Prefer: tx=rollback`): the
     /// response is what the request would return, with the database's
     /// constraints, triggers and row level security applied, but nothing is
@@ -1035,554 +904,8 @@ impl Builder {
     /// # }
     /// ```
     pub fn dry_run(mut self) -> Self {
-        self.prefer.tx_rollback = true;
+        self.core.prefer.tx_rollback = true;
         self
-    }
-
-    /// Leaves out the fields whose value is `null` from the JSON objects of
-    /// the response (`Accept: application/vnd.pgrst.array+json;nulls=stripped`,
-    /// or the `object` form with [`Builder::single`]). Needs PostgREST 11.2.
-    ///
-    /// It applies to JSON results only: with [`Builder::csv`],
-    /// [`Builder::geojson`] or [`Builder::explain`] it does nothing.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("users").select("username,bio").strip_nulls();
-    /// ```
-    pub fn strip_nulls(mut self) -> Self {
-        self.strip_nulls = true;
-        self
-    }
-
-    /// Asks PostgREST to return the response as CSV (`Accept: text/csv`).
-    ///
-    /// An embed, such as `merchant:merchants(name)`, is one CSV cell of JSON
-    /// (`{"name" : "GitHub"}`). To get its columns as CSV columns, spread it
-    /// with `...`, as in `...merchants(merchant:name)` (PostgREST 11 or
-    /// later). When a row has several related rows, as with
-    /// `...messages(message)` on `users`, each spread column is one cell
-    /// with a JSON array of their values; older PostgREST versions reject
-    /// that spread.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .select("*")
-    ///     .csv();
-    /// ```
-    pub fn csv(mut self) -> Self {
-        self.set_accept(HeaderValue::from_static("text/csv"));
-        self
-    }
-
-    /// Asks PostgREST to return the response as GeoJSON
-    /// (`Accept: application/geo+json`).
-    ///
-    /// # Note
-    ///
-    /// The table or view must have a PostGIS `geometry` or `geography`
-    /// column.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("shops")
-    ///     .select("*")
-    ///     .geojson();
-    /// ```
-    pub fn geojson(mut self) -> Self {
-        self.set_accept(HeaderValue::from_static("application/geo+json"));
-        self
-    }
-
-    /// Asks PostgREST for the execution plan of the request in JSON format,
-    /// instead of its result. Same as
-    /// `explain_with_options(ExplainOptions::default())`.
-    ///
-    /// # Note
-    ///
-    /// The server must have `db-plan-enabled` set to `true`. Without it,
-    /// PostgREST answers `406` with the code `PGRST107` and the message
-    /// "None of these media types are available:
-    /// application/vnd.pgrst.plan+json; ...".
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .select("*")
-    ///     .explain();
-    /// ```
-    pub fn explain(self) -> Self {
-        self.explain_with_options(ExplainOptions::default())
-    }
-
-    /// Asks PostgREST for the execution plan of the request, with `EXPLAIN`
-    /// options. See [`ExplainOptions`].
-    ///
-    /// # Note
-    ///
-    /// The server must have `db-plan-enabled` set to `true`. Without it,
-    /// PostgREST answers `406` with the code `PGRST107` and the message
-    /// "None of these media types are available:
-    /// application/vnd.pgrst.plan+json; ...".
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::{ExplainOptions, PlanFormat, Postgrest};
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .select("*")
-    ///     .explain_with_options(
-    ///         ExplainOptions::default()
-    ///             .format(PlanFormat::Text)
-    ///             .analyze(true)
-    ///             .verbose(true),
-    ///     );
-    /// ```
-    pub fn explain_with_options(mut self, options: ExplainOptions) -> Self {
-        let value = HeaderValue::from_str(&options.to_accept_header())
-            .expect("explain Accept header is always valid ASCII");
-        self.set_accept(value);
-        self
-    }
-
-    /// Performs an INSERT of a serializable `body` into the table: one row,
-    /// or a slice or `Vec` of rows.
-    ///
-    /// It returns no rows. To get the written rows, add [`Builder::select`].
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    /// use serde::Serialize;
-    ///
-    /// #[derive(Serialize)]
-    /// struct User<'a> {
-    ///     username: &'a str,
-    ///     status: &'a str,
-    /// }
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client.from("users").insert(&[
-    ///     User { username: "soedirgo", status: "online" },
-    ///     User { username: "jose", status: "offline" },
-    /// ]);
-    /// ```
-    pub fn insert<T>(self, body: &T) -> Self
-    where
-        T: Serialize + ?Sized,
-    {
-        self.mutation(Method::POST, None)
-            .json_body(body)
-            .with_columns()
-    }
-
-    /// Performs an INSERT of the `body`, a JSON string, into the table.
-    ///
-    /// It returns no rows. To get the written rows, add [`Builder::select`].
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .insert_raw(r#"[{ "username": "soedirgo", "status": "online" },
-    ///                     { "username": "jose", "status": "offline" }]"#);
-    /// ```
-    pub fn insert_raw<T>(self, body: T) -> Self
-    where
-        T: Into<String>,
-    {
-        self.mutation(Method::POST, None)
-            .raw_body(body)
-            .with_columns()
-    }
-
-    /// Performs an upsert of a serializable `body` into the table: the rows
-    /// that conflict with an existing row update it. See [`Builder::insert`].
-    ///
-    /// A conflicting row is updated. To keep the existing row instead, add
-    /// [`Builder::ignore_duplicates`].
-    ///
-    /// For an array of rows, every column that any row has is written, as
-    /// with [`Builder::insert`]: a row that leaves out a column that another
-    /// row has sets it to `NULL` (or its default, with
-    /// [`Builder::default_to_null`]), also in an existing row it updates.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    /// use serde_json::json;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .upsert(&json!([{ "username": "soedirgo", "status": "online" }]));
-    /// ```
-    pub fn upsert<T>(self, body: &T) -> Self
-    where
-        T: Serialize + ?Sized,
-    {
-        self.mutation(Method::POST, Some("merge-duplicates"))
-            .json_body(body)
-            .with_columns()
-    }
-
-    /// Performs an upsert of the `body`, a JSON string, into the table. See
-    /// [`Builder::upsert`].
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .upsert_raw(r#"[{ "username": "soedirgo", "status": "online" },
-    ///                     { "username": "jose", "status": "offline" }]"#);
-    /// ```
-    pub fn upsert_raw<T>(self, body: T) -> Self
-    where
-        T: Into<String>,
-    {
-        self.mutation(Method::POST, Some("merge-duplicates"))
-            .raw_body(body)
-            .with_columns()
-    }
-
-    /// Makes an upsert skip the rows that conflict with an existing row,
-    /// instead of updating it (`Prefer: resolution=ignore-duplicates`).
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    /// use serde_json::json;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .upsert(&json!([{ "username": "soedirgo", "status": "ONLINE" }]))
-    ///     .ignore_duplicates();
-    /// ```
-    pub fn ignore_duplicates(mut self) -> Self {
-        self.prefer.ignore_duplicates = true;
-        self
-    }
-
-    /// With `false`, the columns that a row of an insert or upsert leaves
-    /// out get their default value instead of `NULL`
-    /// (`Prefer: missing=default`). `true`, the default, sends `NULL`.
-    ///
-    /// PostgREST 11 or later.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    /// use serde_json::json;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// // The second user gets the default status.
-    /// let query = client
-    ///     .from("users")
-    ///     .insert(&json!([
-    ///         { "username": "soedirgo", "status": "OFFLINE" },
-    ///         { "username": "jose" },
-    ///     ]))
-    ///     .default_to_null(false);
-    /// ```
-    pub fn default_to_null(mut self, default_to_null: bool) -> Self {
-        self.prefer.missing = (!default_to_null).then_some("default");
-        self
-    }
-
-    /// Makes an update, delete or `POST` RPC fail, and change nothing, if it would
-    /// change more than `count` rows (`Prefer: handling=strict,
-    /// max-affected=count`). The error is [`Error::Api`] with code
-    /// `PGRST124`. Other requests do not send it. PostgREST 13 or later;
-    /// earlier versions ignore it.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .eq("username", "supabot")
-    ///     .delete()
-    ///     .max_affected(1);
-    /// ```
-    pub fn max_affected(mut self, count: u64) -> Self {
-        self.prefer.max_affected = Some(count);
-        self
-    }
-
-    /// Sets what an insert, upsert, update or delete returns, in place of
-    /// what [`Builder::select`] asks for. Without either, PostgREST's default
-    /// applies: no body.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::{Postgrest, Returning};
-    /// use serde_json::json;
-    ///
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let resp = client
-    ///     .from("users")
-    ///     .insert(&json!({ "username": "soedirgo" }))
-    ///     .returning(Returning::HeadersOnly)
-    ///     .execute_raw()
-    ///     .await?;
-    /// let location = resp.header("location");
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn returning(mut self, returning: Returning) -> Self {
-        self.prefer.return_ = Some(returning.prefer());
-        self
-    }
-
-    /// Resolve upsert conflicts on unique columns other than the primary key.
-    ///
-    /// A later call replaces an earlier one.
-    ///
-    /// # Note
-    ///
-    /// This informs PostgREST to resolve upsert conflicts through an
-    /// alternative, unique index other than the primary key of the table.
-    /// See the related
-    /// [PostgREST documentation](https://postgrest.org/en/stable/api.html?highlight=upsert#on-conflict).
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// // Suppose `users` are keyed an SERIAL primary key,
-    /// // but have a unique index on `username`.
-    /// let query = client
-    ///     .from("users")
-    ///     .upsert_raw(r#"[{ "username": "soedirgo", "status": "online" },
-    ///                     { "username": "jose", "status": "offline" }]"#)
-    ///     .on_conflict("username");
-    /// ```
-    pub fn on_conflict<T>(mut self, columns: T) -> Self
-    where
-        T: Into<String>,
-    {
-        self.set_query("on_conflict", columns.into());
-        self
-    }
-
-    /// Performs an UPDATE using a serializable `body` on the table.
-    ///
-    /// It returns no rows. To get the written rows, add [`Builder::select`].
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    /// use serde_json::json;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .eq("username", "soedirgo")
-    ///     .update(&json!({ "status": "offline" }));
-    /// ```
-    pub fn update<T>(self, body: &T) -> Self
-    where
-        T: Serialize + ?Sized,
-    {
-        self.mutation(Method::PATCH, None).json_body(body)
-    }
-
-    /// Performs an UPDATE using the `body`, a JSON string, on the table.
-    ///
-    /// It returns no rows. To get the written rows, add [`Builder::select`].
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .eq("username", "soedirgo")
-    ///     .update_raw(r#"{ "status": "offline" }"#);
-    /// ```
-    pub fn update_raw<T>(self, body: T) -> Self
-    where
-        T: Into<String>,
-    {
-        self.mutation(Method::PATCH, None).raw_body(body)
-    }
-
-    /// Performs a DELETE on the table.
-    ///
-    /// It returns no rows. To get the written rows, add [`Builder::select`].
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .from("users")
-    ///     .eq("username", "soedirgo")
-    ///     .delete();
-    /// ```
-    pub fn delete(mut self) -> Self {
-        self.body = None;
-        self.mutation(Method::DELETE, None)
-    }
-
-    /// Sets the method of a write. Clears the `columns` param of an earlier
-    /// write.
-    fn mutation(mut self, method: Method, resolution: Option<&'static str>) -> Self {
-        self.method = method;
-        self.prefer.resolution = resolution;
-        self.queries.retain(|(key, _)| key != "columns");
-        self
-    }
-
-    /// Sends the `columns` param for an array of rows, so PostgREST writes
-    /// every key of every row, not only the keys of the first row.
-    fn with_columns(mut self) -> Self {
-        if let Some(columns) = self
-            .body
-            .as_ref()
-            .and_then(|b| b.as_ref().ok())
-            .and_then(|b| columns_of(b))
-        {
-            self.set_query("columns", columns);
-        }
-        self
-    }
-
-    /// Sets the body to `body` serialized as JSON, or keeps the error for
-    /// `build`.
-    pub(crate) fn json_body<T>(mut self, body: &T) -> Self
-    where
-        T: Serialize + ?Sized,
-    {
-        let body = serde_json::to_string(body).and_then(|json| {
-            // Rows and parameters are a JSON object or array. PostgREST takes
-            // any other body as no rows and answers with a success, so
-            // without this check the write would do nothing and report no
-            // error.
-            match json.as_bytes().first() {
-                Some(b'{' | b'[') => Ok(json),
-                // A `&str` is serialized as a JSON string: almost always a
-                // JSON text meant for a `_raw` method, as in 1.x.
-                Some(b'"') => Err(serde::ser::Error::custom(
-                    "the body is a string, not an object or an array of rows or parameters; \
-                     for a JSON text, use insert_raw, upsert_raw, update_raw or rpc_raw",
-                )),
-                _ => Err(serde::ser::Error::custom(
-                    "the body is not an object or an array of rows or parameters",
-                )),
-            }
-        });
-        self.body = Some(body.map_err(Arc::new));
-        self
-    }
-
-    pub(crate) fn raw_body(mut self, body: impl Into<String>) -> Self {
-        self.body = Some(Ok(body.into()));
-        self
-    }
-
-    /// Starts a stored procedure call, a POST with the parameters as the
-    /// body.
-    pub(crate) fn rpc(mut self) -> Self {
-        self.method = Method::POST;
-        self.rpc = true;
-        self
-    }
-
-    /// Calls the function of [`Postgrest::rpc`](crate::Postgrest::rpc) with
-    /// `GET` instead of `POST`, for a read-only call: the params go in the
-    /// query string, so the response can be cached or served by a read
-    /// replica. Filters, [`Builder::head`] and the counts apply to its result
-    /// as to a table read. Has no effect on a table.
-    ///
-    /// The call stays the same `POST` as without `get()` when a param cannot
-    /// travel in the query string: a `null`, array or object value; a name
-    /// that PostgREST reads as an option (`select`, `columns`, `on_conflict`,
-    /// `order`, `limit`, `offset`, `and`, `or`) or that has a `.`; or a value
-    /// that starts like a filter, such as `eq.x` or `not.x`. See the
-    /// [rpc spec](https://github.com/supabase/sdk/blob/main/packages/capability-matrix/specs/database/query/rpc.md).
-    ///
-    /// The params must be a JSON object: executing a `GET` RPC whose params
-    /// are not an object returns
-    /// [`Error::Serialize`](crate::Error::Serialize).
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    /// use serde_json::json;
-    ///
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let query = client
-    ///     .rpc("get_status", &json!({ "name_param": "supabot" }))
-    ///     .get();
-    /// ```
-    pub fn get(mut self) -> Self {
-        self.read_rpc();
-        self
-    }
-
-    /// Sends a function call as a read, unless a param cannot travel in the
-    /// query string: then it stays a `POST`.
-    fn read_rpc(&mut self) {
-        if !self.rpc {
-            return;
-        }
-        let fits = match &self.body {
-            Some(Ok(body)) => params_fit_query(body),
-            _ => true,
-        };
-        if fits {
-            self.method = Method::GET;
-        }
     }
 
     /// Builds the PostgREST request.
@@ -1597,14 +920,14 @@ impl Builder {
     /// callback, set the token with [`Builder::auth`], or `build` returns
     /// [`Error::AccessToken`]. To see the URL only, use [`Builder::url`].
     pub fn build(self) -> crate::Result<RequestBuilder> {
-        if self.access_token.is_some() {
+        if self.core.access_token.is_some() {
             return Err(Error::AccessToken(
                 "build() and into_http() cannot call the async access token callback; \
                  set the token with auth(), or call url() to see the URL"
                     .into(),
             ));
         }
-        let timeout = self.timeout;
+        let timeout = self.core.timeout;
         let request = self.build_request()?;
         Ok(match timeout {
             Some(timeout) => request.timeout(fetch_safe(timeout)),
@@ -1616,160 +939,99 @@ impl Builder {
     /// call read move there from the body, and a `maybe_single` read that
     /// counts the rows asks for at most two.
     fn finish_query(&mut self) -> crate::Result<()> {
-        if self.rpc && self.is_read() {
-            let params = self.body.take().transpose().map_err(Error::Serialize)?;
-            self.queries.extend(params_of(&params.unwrap_or_default())?);
+        if Op::IS_RPC && self.core.is_read() {
+            let params = self
+                .core
+                .body
+                .take()
+                .transpose()
+                .map_err(Error::Serialize)?;
+            self.core
+                .queries
+                .extend(params_of(&params.unwrap_or_default())?);
         }
-        if self.maybe_single
+        if self.core.maybe_single
             && self.counts_rows_for_maybe_single()
-            && self.query_mut("limit").is_none()
+            && self.core.query_mut("limit").is_none()
         {
             // Two rows are enough to tell that there is more than one. A
             // function that returns one value answers `0-0/*` anyway.
-            self.queries.push(("limit".to_owned(), "2".to_owned()));
+            self.core.queries.push(("limit".to_owned(), "2".to_owned()));
         }
         Ok(())
     }
 
     fn build_request(mut self) -> crate::Result<RequestBuilder> {
-        let is_read = self.is_read();
+        let is_read = self.core.is_read();
         self.finish_query()?;
         let body = self
+            .core
             .body
             .take()
             .transpose()
             .map_err(Error::Serialize)?
             .unwrap_or_default();
-        if let Some(schema) = self.schema.take() {
+        if let Some(schema) = self.core.schema.take() {
             let key = if is_read {
                 "Accept-Profile"
             } else {
                 "Content-Profile"
             };
-            self.headers.insert_user(key, &schema);
+            self.core.headers.insert_user(key, &schema);
         }
-        let select_rows = !self.rpc && self.query_mut("select").is_some();
-        if let Some(prefer) = self
-            .prefer
-            .header_value(is_read, self.can_limit(), select_rows)
-        {
-            self.headers.map.insert("Prefer", prefer);
+        let select_rows = !Op::IS_RPC && self.core.query_mut("select").is_some();
+        if let Some(prefer) = self.core.prefer.header_value(
+            is_read,
+            self.can_limit(),
+            select_rows,
+            self.op.resolution(),
+        ) {
+            self.core.headers.map.insert("Prefer", prefer);
         }
         if !is_read {
-            self.headers
+            self.core
+                .headers
                 .map
                 .insert("Content-Type", HeaderValue::from_static("application/json"));
-            if self.maybe_single && !self.counts_rows_for_maybe_single() {
+            if self.core.maybe_single && !self.counts_rows_for_maybe_single() {
                 // Lets PostgREST roll back a change to more than one row.
-                self.headers
+                self.core
+                    .headers
                     .map
                     .insert("Accept", HeaderValue::from_static(OBJECT_JSON));
             }
         }
-        if self.strip_nulls {
-            let stripped = match self.headers.map.get("Accept").map(HeaderValue::as_bytes) {
+        if self.core.strip_nulls {
+            let stripped = match self
+                .core
+                .headers
+                .map
+                .get("Accept")
+                .map(HeaderValue::as_bytes)
+            {
                 Some(b) if b == JSON.as_bytes() => Some(ARRAY_JSON_WITHOUT_NULLS),
                 Some(b) if b == OBJECT_JSON.as_bytes() => Some(OBJECT_JSON_WITHOUT_NULLS),
                 _ => None,
             };
             if let Some(accept) = stripped {
-                self.headers
+                self.core
+                    .headers
                     .map
                     .insert("Accept", HeaderValue::from_static(accept));
             }
         }
-        let method = if is_read && self.head {
+        let method = if is_read && self.core.head {
             Method::HEAD
         } else {
-            self.method
+            self.core.method
         };
         let request = self
+            .core
             .client
-            .request(method, self.url)
-            .query(&self.queries)
+            .request(method, self.core.url)
+            .query(&self.core.queries)
             .body(body);
-        Ok(self.headers.apply(request))
-    }
-
-    /// Executes the PostgREST request and deserializes the JSON response body
-    /// into `T`.
-    ///
-    /// Use `Vec<T>` for rows, `T` with [`Builder::single`], and `()` or
-    /// [`serde::de::IgnoredAny`] to ignore the body. An empty body has no
-    /// rows: a `Vec<T>` is empty, an `Option<T>` is `None`, and any other
-    /// type reads it as JSON `null`. An insert, upsert,
-    /// update or delete has one unless you add [`Builder::select`].
-    ///
-    /// A typed body (from [`Builder::insert`], [`Builder::update`],
-    /// [`Builder::upsert`] or [`Postgrest::rpc`](crate::Postgrest::rpc)) that
-    /// cannot be serialized, or is not a JSON object or array, is
-    /// [`Error::Serialize`], and nothing is sent. A non-success status
-    /// code (4xx or 5xx) is an error: [`Error::Api`] with PostgREST's
-    /// `code`, `message`, `details` and `hint` (see [`Error::api`]). For a body that is not JSON,
-    /// such as [`Builder::csv`], use [`Builder::execute_raw`].
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    /// use serde::Deserialize;
-    ///
-    /// #[derive(Deserialize)]
-    /// struct User {
-    ///     username: String,
-    /// }
-    ///
-    /// # async fn run() -> postgrest::Result<()> {
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let users: Vec<User> = client
-    ///     .from("users")
-    ///     .select("username")
-    ///     .execute()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub async fn execute<T>(self) -> crate::Result<T>
-    where
-        T: DeserializeOwned,
-    {
-        Ok(self.execute_with_count().await?.0)
-    }
-
-    /// Like [`Builder::execute`], and also returns the total number of rows
-    /// of [`Builder::exact_count`], [`Builder::planned_count`] or
-    /// [`Builder::estimated_count`] (see [`Response::count`]).
-    ///
-    /// The total is `None` without a count, and for a
-    /// [`Builder::maybe_single`] write that matched no row.
-    ///
-    /// With a [`Builder::range`] past the end, an exact count makes
-    /// PostgREST reject the request (`416`, `PGRST103`) instead of returning
-    /// no rows: see "A range past the end" on [`Builder::range`].
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use postgrest::Postgrest;
-    ///
-    /// # async fn run() -> postgrest::Result<()> {
-    /// let client = Postgrest::new("https://your.postgrest.endpoint");
-    /// let (page, total): (Vec<serde_json::Value>, _) = client
-    ///     .from("users")
-    ///     .select("*")
-    ///     .range(0, 9)
-    ///     .exact_count()
-    ///     .execute_with_count()
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub async fn execute_with_count<T>(self) -> crate::Result<(T, Option<u64>)>
-    where
-        T: DeserializeOwned,
-    {
-        let decoder = self.decoder();
-        self.send().await?.decode(decoder).await
+        Ok(self.core.headers.apply(request))
     }
 
     /// Executes the PostgREST request and returns the response, for a body
@@ -1798,7 +1060,7 @@ impl Builder {
     /// # }
     /// ```
     pub async fn execute_raw(self) -> crate::Result<Response> {
-        let dry_run = self.prefer.tx_rollback;
+        let dry_run = self.core.prefer.tx_rollback;
         let resp = self.send().await?;
         if !resp.is_success() {
             return Err(resp.into_error().await);
@@ -1888,9 +1150,10 @@ impl Builder {
         builder.finish_query()?;
         // Only the URL and the query string: no header or body can fail.
         let request = builder
+            .core
             .client
-            .request(Method::GET, builder.url)
-            .query(&builder.queries)
+            .request(Method::GET, builder.core.url)
+            .query(&builder.core.queries)
             .build()
             .map_err(Error::request)?;
         let request = http::Request::try_from(request).map_err(Error::request)?;
@@ -1899,13 +1162,13 @@ impl Builder {
 
     /// How to read the response to this request.
     fn decoder(&self) -> Decoder {
-        let mut decoder = Decoder::new(self.maybe_single, self.counts_rows_for_maybe_single());
-        if self.prefer.tx_rollback {
+        let mut decoder = Decoder::new(self.core.maybe_single, self.counts_rows_for_maybe_single());
+        if self.core.prefer.tx_rollback {
             decoder = decoder.dry_run();
         }
         // A function call with `head()` may have fallen back to a `POST`,
         // which returns its rows: they are not read.
-        if self.head && self.rpc {
+        if self.core.head && Op::IS_RPC {
             decoder.without_rows()
         } else {
             decoder
@@ -1916,7 +1179,13 @@ impl Builder {
     /// maybe_single_row spec says for a read and for any function call. For
     /// a table write, PostgREST counts them and rolls back more than one.
     fn counts_rows_for_maybe_single(&self) -> bool {
-        self.is_read() || self.rpc
+        self.core.is_read() || Op::IS_RPC
+    }
+
+    /// Whether `max_affected` applies: an update, a delete or a `POST` RPC.
+    fn can_limit(&self) -> bool {
+        matches!(self.core.method, Method::PATCH | Method::DELETE)
+            || (Op::IS_RPC && !self.core.is_read())
     }
 
     /// Sends the PostgREST request and returns the response as it is: a
@@ -1924,13 +1193,14 @@ impl Builder {
     /// or [`Builder::execute_raw`] to get PostgREST errors as
     /// [`Error::Api`].
     pub async fn send(mut self) -> crate::Result<Response> {
-        let deadline = self.timeout.map(fetch_safe).and_then(Deadline::after);
-        let Some(access_token) = self.access_token.take() else {
+        let deadline = self.core.timeout.map(fetch_safe).and_then(Deadline::after);
+        let Some(access_token) = self.core.access_token.take() else {
             return self.send_once(deadline).await;
         };
-        let renewal = self.clone();
+        let mut renewal = self.clone();
         let token = access_token.get().await?;
-        let resp = self.with_token(&token).send_once(deadline).await?;
+        self.core.with_token(&token);
+        let resp = self.send_once(deadline).await?;
         if !rejects_the_token(&resp) {
             return Ok(resp);
         }
@@ -1940,13 +1210,14 @@ impl Builder {
         // request once more. The second answer is the result, whatever it
         // is, so the renewal cannot loop.
         let token = access_token.get().await?;
-        renewal.with_token(&token).send_once(deadline).await
+        renewal.core.with_token(&token);
+        renewal.send_once(deadline).await
     }
 
     /// Sends the request by `deadline`, with the automatic retries of a
     /// `GET` or `HEAD`.
     async fn send_once(self, deadline: Option<Deadline>) -> crate::Result<Response> {
-        let retry = self.retry;
+        let retry = self.core.retry;
         let (client, request) = self.build_request()?.build_split();
         let mut request = request.map_err(Error::request)?;
         if retry && retry::may_retry(request.method()) {
@@ -1955,6 +1226,896 @@ impl Builder {
         *request.timeout_mut() = deadline.map(Deadline::remaining);
         let resp = client.execute(request).await;
         resp.map(Response::new).map_err(Error::request)
+    }
+}
+
+impl<Op: Operation> Builder<Op, Json> {
+    /// Retrieves only one row from the result.
+    ///
+    /// On an insert, upsert, update or delete, add [`Builder::select`] to get
+    /// the row: without it, PostgREST returns no body.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .single();
+    /// ```
+    pub fn single(mut self) -> Self {
+        self.core.set_accept(HeaderValue::from_static(OBJECT_JSON));
+        self
+    }
+
+    /// Retrieves at most one row: like [`Builder::single`], but with no row
+    /// [`Builder::execute`] returns JSON `null` instead of an error. Read it
+    /// as an `Option`.
+    ///
+    /// More than one row is still [`Error::Api`] (`406`,
+    /// `PGRST116`).
+    ///
+    /// A read, and any function call, keeps the usual `Accept`, sends
+    /// `limit=2` unless you set a limit, and counts its rows from the
+    /// `Content-Range` header, as the maybe_single_row spec says. A function
+    /// that returns one array is one row: that array, except that an array
+    /// of one element reads as the element, since it cannot be told apart
+    /// from a set of one row. A `HEAD` request with more than one row is the
+    /// error too. A function call is counted on the client, so a change it
+    /// makes is not rolled back. [`Builder::execute_raw`] and
+    /// [`Builder::send`] return the response as it is.
+    /// An insert, update or delete asks PostgREST for one object, as
+    /// [`Builder::single`] does, so PostgREST rolls back a change to more
+    /// than one row. Add [`Builder::select`] to get the row: without it, the
+    /// result is `None` whether or not a row changed.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde::Deserialize;
+    ///
+    /// #[derive(Deserialize)]
+    /// struct User {
+    ///     username: String,
+    /// }
+    ///
+    /// # async fn run() -> postgrest::Result<()> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let user: Option<User> = client
+    ///     .from("users")
+    ///     .select("username")
+    ///     .eq("username", "supabot")
+    ///     .maybe_single()
+    ///     .execute()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn maybe_single(mut self) -> Self {
+        self.core.set_accept(HeaderValue::from_static(JSON));
+        self.core.maybe_single = true;
+        self
+    }
+
+    /// Leaves out the fields whose value is `null` from the JSON objects of
+    /// the response (`Accept: application/vnd.pgrst.array+json;nulls=stripped`,
+    /// or the `object` form with [`Builder::single`]). Needs PostgREST 11.2.
+    ///
+    /// It applies to JSON results only: with [`Builder::geojson`] or
+    /// [`Builder::explain`] it does nothing.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("users").select("username,bio").strip_nulls();
+    /// ```
+    pub fn strip_nulls(mut self) -> Self {
+        self.core.strip_nulls = true;
+        self
+    }
+
+    /// Asks PostgREST to return the response as CSV (`Accept: text/csv`).
+    ///
+    /// An embed, such as `merchant:merchants(name)`, is one CSV cell of JSON
+    /// (`{"name" : "GitHub"}`). To get its columns as CSV columns, spread it
+    /// with `...`, as in `...merchants(merchant:name)` (PostgREST 11 or
+    /// later). When a row has several related rows, as with
+    /// `...messages(message)` on `users`, each spread column is one cell
+    /// with a JSON array of their values; older PostgREST versions reject
+    /// that spread.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .csv();
+    /// ```
+    pub fn csv(mut self) -> Builder<Op, Csv> {
+        self.core.set_accept(HeaderValue::from_static("text/csv"));
+        Builder::new(self.core, self.op)
+    }
+
+    /// Asks PostgREST to return the response as GeoJSON
+    /// (`Accept: application/geo+json`).
+    ///
+    /// # Note
+    ///
+    /// The table or view must have a PostGIS `geometry` or `geography`
+    /// column.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("shops")
+    ///     .select("*")
+    ///     .geojson();
+    /// ```
+    pub fn geojson(mut self) -> Self {
+        self.core
+            .set_accept(HeaderValue::from_static("application/geo+json"));
+        self
+    }
+
+    /// Asks PostgREST for the execution plan of the request in JSON format,
+    /// instead of its result. Same as
+    /// `explain_with_options(ExplainOptions::default())`.
+    ///
+    /// # Note
+    ///
+    /// The server must have `db-plan-enabled` set to `true`. Without it,
+    /// PostgREST answers `406` with the code `PGRST107` and the message
+    /// "None of these media types are available:
+    /// application/vnd.pgrst.plan+json; ...".
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .explain();
+    /// ```
+    pub fn explain(self) -> Self {
+        self.explain_with_options(ExplainOptions::default())
+    }
+
+    /// Asks PostgREST for the execution plan of the request, with `EXPLAIN`
+    /// options. See [`ExplainOptions`].
+    ///
+    /// # Note
+    ///
+    /// The server must have `db-plan-enabled` set to `true`. Without it,
+    /// PostgREST answers `406` with the code `PGRST107` and the message
+    /// "None of these media types are available:
+    /// application/vnd.pgrst.plan+json; ...".
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::{ExplainOptions, PlanFormat, Postgrest};
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .explain_with_options(
+    ///         ExplainOptions::default()
+    ///             .format(PlanFormat::Text)
+    ///             .analyze(true)
+    ///             .verbose(true),
+    ///     );
+    /// ```
+    pub fn explain_with_options(mut self, options: ExplainOptions) -> Self {
+        let value = HeaderValue::from_str(&options.to_accept_header())
+            .expect("explain Accept header is always valid ASCII");
+        self.core.set_accept(value);
+        self
+    }
+
+    /// Executes the PostgREST request and deserializes the JSON response body
+    /// into `T`.
+    ///
+    /// Use `Vec<T>` for rows, `T` with [`Builder::single`], and `()` or
+    /// [`serde::de::IgnoredAny`] to ignore the body. An empty body has no
+    /// rows: a `Vec<T>` is empty, an `Option<T>` is `None`, and any other
+    /// type reads it as JSON `null`. An insert, upsert,
+    /// update or delete has one unless you add [`Builder::select`].
+    ///
+    /// A typed body (from [`QueryBuilder::insert`], [`QueryBuilder::update`],
+    /// [`QueryBuilder::upsert`] or [`Postgrest::rpc`](crate::Postgrest::rpc)) that
+    /// cannot be serialized, or is not a JSON object or array, is
+    /// [`Error::Serialize`], and nothing is sent. A non-success status
+    /// code (4xx or 5xx) is an error: [`Error::Api`] with PostgREST's
+    /// `code`, `message`, `details` and `hint` (see [`Error::api`]). For a body that is not JSON,
+    /// such as [`Builder::csv`], use [`Builder::execute_raw`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde::Deserialize;
+    ///
+    /// #[derive(Deserialize)]
+    /// struct User {
+    ///     username: String,
+    /// }
+    ///
+    /// # async fn run() -> postgrest::Result<()> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let users: Vec<User> = client
+    ///     .from("users")
+    ///     .select("username")
+    ///     .execute()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn execute<T>(self) -> crate::Result<T>
+    where
+        T: DeserializeOwned,
+    {
+        Ok(self.execute_with_count().await?.0)
+    }
+
+    /// Like [`Builder::execute`], and also returns the total number of rows
+    /// of [`Builder::exact_count`], [`Builder::planned_count`] or
+    /// [`Builder::estimated_count`] (see [`Response::count`]).
+    ///
+    /// The total is `None` without a count, and for a
+    /// [`Builder::maybe_single`] write that matched no row.
+    ///
+    /// With a [`Builder::range`] past the end, an exact count makes
+    /// PostgREST reject the request (`416`, `PGRST103`) instead of returning
+    /// no rows: see "A range past the end" on [`Builder::range`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// # async fn run() -> postgrest::Result<()> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let (page, total): (Vec<serde_json::Value>, _) = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .range(0, 9)
+    ///     .exact_count()
+    ///     .execute_with_count()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn execute_with_count<T>(self) -> crate::Result<(T, Option<u64>)>
+    where
+        T: DeserializeOwned,
+    {
+        let decoder = self.decoder();
+        self.send().await?.decode(decoder).await
+    }
+}
+
+impl<Op: Paginated, F: Format> Builder<Op, F> {
+    /// Limits the result to `count` rows, with the `limit` query parameter.
+    /// A later call replaces an earlier one.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .limit(20);
+    /// ```
+    pub fn limit(mut self, count: u64) -> Self {
+        self.core.set_query("limit", count.to_string());
+        self
+    }
+
+    /// Limits the rows of the referenced (embedded) `table` to `count`, like
+    /// [`Builder::limit`] for the main table.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("countries")
+    ///     .select("name, cities(name)")
+    ///     .referenced_limit("cities", 1);
+    /// ```
+    pub fn referenced_limit<T>(mut self, table: T, count: u64) -> Self
+    where
+        T: AsRef<str>,
+    {
+        self.core
+            .set_query(&param_key(Some(table.as_ref()), "limit"), count.to_string());
+        self
+    }
+
+    /// Limits the result to the rows from `low` to `high`, inclusive and
+    /// counted from 0, with the `offset` and `limit` query parameters.
+    ///
+    /// If `high` is below `low`, this sends `limit=0` and PostgREST rejects
+    /// the request (`416`, `PGRST103`).
+    ///
+    /// # A range past the end
+    ///
+    /// A range that starts after the last row returns no rows. But with
+    /// [`Builder::exact_count`], PostgREST knows the last row and rejects
+    /// the range instead: [`Builder::execute`] returns [`Error::Api`] with
+    /// status `416`, and the code [`codes::RANGE_NOT_SATISFIABLE`]
+    /// (`PGRST103`) when the response has a body. A [`Builder::head`]
+    /// response has none, so check the status. For pagination with an exact
+    /// count, read that error as an empty page, as in the second example.
+    ///
+    /// [`Builder::planned_count`] and [`Builder::estimated_count`] compare
+    /// the range with an estimate of the total, so their `416` can come
+    /// before the real end, and does not mean that no rows are left.
+    ///
+    /// [`codes::RANGE_NOT_SATISFIABLE`]: crate::codes::RANGE_NOT_SATISFIABLE
+    ///
+    /// # Examples
+    ///
+    /// This retrieves the 2nd to 5th entries in the result:
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .range(1, 4);
+    /// ```
+    ///
+    /// This retrieves page `page` of 10 rows, and the total:
+    /// ```
+    /// use postgrest::{Postgrest, http::StatusCode};
+    ///
+    /// # async fn run(page: u64) -> postgrest::Result<()> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let result = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .range(page * 10, page * 10 + 9)
+    ///     .exact_count()
+    ///     .execute_with_count::<Vec<serde_json::Value>>()
+    ///     .await;
+    /// let past_the_end = |error: &postgrest::Error| {
+    ///     error.api().map(|e| e.status) == Some(StatusCode::RANGE_NOT_SATISFIABLE)
+    /// };
+    /// let (rows, total) = match result {
+    ///     Err(error) if past_the_end(&error) => (Vec::new(), None),
+    ///     result => result?,
+    /// };
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn range(mut self, low: u64, high: u64) -> Self {
+        self.core.set_range(None, low, high);
+        self
+    }
+
+    /// Limits the rows of the referenced (embedded) `table` to the rows from
+    /// `low` to `high`, like [`Builder::range`] for the main table.
+    ///
+    /// If `high` is below `low`, each embedded list is empty: PostgREST
+    /// does not reject the request as it does for the main table.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("countries")
+    ///     .select("name, cities(name)")
+    ///     .referenced_range("cities", 0, 9);
+    /// ```
+    pub fn referenced_range<T>(mut self, table: T, low: u64, high: u64) -> Self
+    where
+        T: AsRef<str>,
+    {
+        self.core.set_range(Some(table.as_ref()), low, high);
+        self
+    }
+}
+
+impl<Op: Write, F: Format> Builder<Op, F> {
+    /// Sets what an insert, upsert, update or delete returns, in place of
+    /// what [`Builder::select`] asks for. Without either, PostgREST's default
+    /// applies: no body.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::{Postgrest, Returning};
+    /// use serde_json::json;
+    ///
+    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let resp = client
+    ///     .from("users")
+    ///     .insert(&json!({ "username": "soedirgo" }))
+    ///     .returning(Returning::HeadersOnly)
+    ///     .execute_raw()
+    ///     .await?;
+    /// let location = resp.header("location");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn returning(mut self, returning: Returning) -> Self {
+        self.core.prefer.return_ = Some(returning.prefer());
+        self
+    }
+}
+
+impl<Op: NewRows, F: Format> Builder<Op, F> {
+    /// With `false`, the columns that a row of an insert or upsert leaves
+    /// out get their default value instead of `NULL`
+    /// (`Prefer: missing=default`). `true`, the default, sends `NULL`.
+    ///
+    /// PostgREST 11 or later.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// // The second user gets the default status.
+    /// let query = client
+    ///     .from("users")
+    ///     .insert(&json!([
+    ///         { "username": "soedirgo", "status": "OFFLINE" },
+    ///         { "username": "jose" },
+    ///     ]))
+    ///     .default_to_null(false);
+    /// ```
+    pub fn default_to_null(mut self, default_to_null: bool) -> Self {
+        self.core.prefer.missing = (!default_to_null).then_some("default");
+        self
+    }
+}
+
+impl<Op: MaxAffected, F: Format> Builder<Op, F> {
+    /// Makes an update, delete or `POST` RPC fail, and change nothing, if it would
+    /// change more than `count` rows (`Prefer: handling=strict,
+    /// max-affected=count`). The error is [`Error::Api`] with code
+    /// `PGRST124`. A function call sent as `GET` (see [`Builder::get`]) does
+    /// not send it. PostgREST 13 or later;
+    /// earlier versions ignore it.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .delete()
+    ///     .eq("username", "supabot")
+    ///     .max_affected(1);
+    /// ```
+    pub fn max_affected(mut self, count: u64) -> Self {
+        self.core.prefer.max_affected = Some(count);
+        self
+    }
+}
+
+impl<F: Format> Builder<Select, F> {
+    /// Sends a read as a `HEAD` request: the response has the headers of
+    /// the read, such as the count of [`Builder::exact_count`], but no rows.
+    /// For a function call, see [`head`](Builder::<Rpc>::head) there.
+    ///
+    /// The empty body has no rows: a `Vec<T>` is empty, an `Option<T>` is
+    /// `None`, and `()` ignores it.
+    ///
+    /// An error response has no body either, so its [`Error::Api`]
+    /// has the status but no PostgREST code or message.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// # async fn run() -> postgrest::Result<()> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let ((), total) = client
+    ///     .from("users")
+    ///     .select("*")
+    ///     .exact_count()
+    ///     .head()
+    ///     .execute_with_count()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn head(mut self) -> Self {
+        self.core.head = true;
+        self
+    }
+}
+
+impl<F: Format> Builder<Rpc, F> {
+    /// Calls the function of [`Postgrest::rpc`](crate::Postgrest::rpc) with
+    /// `GET` instead of `POST`, for a read-only call: the params go in the
+    /// query string, so the response can be cached or served by a read
+    /// replica. Filters, [`head`](Builder::<RpcGet>::head) and the counts
+    /// apply to its result as to a table read.
+    ///
+    /// The call stays the same `POST` as without `get()` when a param cannot
+    /// travel in the query string: a `null`, array or object value; a name
+    /// that PostgREST reads as an option (`select`, `columns`, `on_conflict`,
+    /// `order`, `limit`, `offset`, `and`, `or`) or that has a `.`; or a value
+    /// that starts like a filter, such as `eq.x` or `not.x`. See the
+    /// [rpc spec](https://github.com/supabase/sdk/blob/main/packages/capability-matrix/specs/database/query/rpc.md).
+    ///
+    /// The params must be a JSON object: executing a `GET` RPC whose params
+    /// are not an object returns
+    /// [`Error::Serialize`](crate::Error::Serialize).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .rpc("get_status", &json!({ "name_param": "supabot" }))
+    ///     .get();
+    /// ```
+    pub fn get(mut self) -> Builder<RpcGet, F> {
+        self.core.read_rpc();
+        Builder::new(self.core, RpcGet)
+    }
+
+    /// Calls the function as with [`get`](Self::get), as a `HEAD` request:
+    /// the response has the headers of the call, such as the count of
+    /// [`Builder::exact_count`], but no rows. When a param cannot travel in
+    /// the query string, the call stays a `POST`, and [`Builder::execute`]
+    /// does not read the rows it returns.
+    ///
+    /// The empty body reads as JSON `null`, so execute it as `()`.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .rpc("users_with_status", &json!({ "statuses": "{ONLINE}" }))
+    ///     .head()
+    ///     .exact_count();
+    /// ```
+    pub fn head(self) -> Builder<RpcGet, F> {
+        self.get().head()
+    }
+}
+
+impl<F: Format> Builder<RpcGet, F> {
+    /// Sends the call as a `HEAD` request: see
+    /// [`head`](Builder::<Rpc>::head) on a function call.
+    pub fn head(mut self) -> Self {
+        self.core.head = true;
+        self
+    }
+}
+
+impl<F: Format> Builder<Upsert, F> {
+    /// Resolve upsert conflicts on unique columns other than the primary key.
+    ///
+    /// A later call replaces an earlier one.
+    ///
+    /// # Note
+    ///
+    /// This informs PostgREST to resolve upsert conflicts through an
+    /// alternative, unique index other than the primary key of the table.
+    /// See the related
+    /// [PostgREST documentation](https://postgrest.org/en/stable/api.html?highlight=upsert#on-conflict).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// // Suppose `users` are keyed an SERIAL primary key,
+    /// // but have a unique index on `username`.
+    /// let query = client
+    ///     .from("users")
+    ///     .upsert_raw(r#"[{ "username": "soedirgo", "status": "online" },
+    ///                     { "username": "jose", "status": "offline" }]"#)
+    ///     .on_conflict("username");
+    /// ```
+    pub fn on_conflict<T>(mut self, columns: T) -> Self
+    where
+        T: Into<String>,
+    {
+        self.core.set_query("on_conflict", columns.into());
+        self
+    }
+
+    /// Makes an upsert skip the rows that conflict with an existing row,
+    /// instead of updating it (`Prefer: resolution=ignore-duplicates`).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .upsert(&json!([{ "username": "soedirgo", "status": "ONLINE" }]))
+    ///     .ignore_duplicates();
+    /// ```
+    pub fn ignore_duplicates(mut self) -> Self {
+        self.op.ignore_duplicates = true;
+        self
+    }
+}
+
+impl QueryBuilder {
+    pub(crate) fn new(core: Core) -> Self {
+        QueryBuilder { core }
+    }
+
+    /// Reads rows, with the `columns` to return, such as `"*"`. See
+    /// [`Builder::select`] for the syntax.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// # async fn run() -> postgrest::Result<()> {
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let rows: Vec<serde_json::Value> = client
+    ///     .from("users")
+    ///     .select("username, status")
+    ///     .eq("status", "ONLINE")
+    ///     .execute()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn select<T>(self, columns: T) -> Builder<Select>
+    where
+        T: Into<String>,
+    {
+        Builder::new(self.core, Select).select(columns)
+    }
+
+    /// Turns automatic retries on or off for this request, as
+    /// [`Builder::retry`] does.
+    pub fn retry(mut self, enabled: bool) -> Self {
+        self.core.retry = enabled;
+        self
+    }
+
+    /// Sends `token` with this request, in place of the client's token, as
+    /// [`Builder::auth`] does.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("table")
+    ///     .select("*")
+    ///     .auth("supers.ecretjw.ttoken");
+    /// ```
+    pub fn auth<T>(mut self, token: T) -> Self
+    where
+        T: AsRef<str>,
+    {
+        self.core.auth(token.as_ref());
+        self
+    }
+
+    /// Performs an INSERT of a serializable `body` into the table: one row,
+    /// or a slice or `Vec` of rows.
+    ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde::Serialize;
+    ///
+    /// #[derive(Serialize)]
+    /// struct User<'a> {
+    ///     username: &'a str,
+    ///     status: &'a str,
+    /// }
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client.from("users").insert(&[
+    ///     User { username: "soedirgo", status: "online" },
+    ///     User { username: "jose", status: "offline" },
+    /// ]);
+    /// ```
+    pub fn insert<T>(self, body: &T) -> Builder<Insert>
+    where
+        T: Serialize + ?Sized,
+    {
+        let core = self.core.with_method(Method::POST).json_body(body);
+        Builder::new(core.with_columns(), Insert)
+    }
+
+    /// Performs an INSERT of the `body`, a JSON string, into the table.
+    ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .insert_raw(r#"[{ "username": "soedirgo", "status": "online" },
+    ///                     { "username": "jose", "status": "offline" }]"#);
+    /// ```
+    pub fn insert_raw<T>(self, body: T) -> Builder<Insert>
+    where
+        T: Into<String>,
+    {
+        let core = self.core.with_method(Method::POST).raw_body(body);
+        Builder::new(core.with_columns(), Insert)
+    }
+
+    /// Performs an upsert of a serializable `body` into the table: the rows
+    /// that conflict with an existing row update it. See [`QueryBuilder::insert`].
+    ///
+    /// A conflicting row is updated. To keep the existing row instead, add
+    /// [`Builder::ignore_duplicates`].
+    ///
+    /// For an array of rows, every column that any row has is written, as
+    /// with [`QueryBuilder::insert`]: a row that leaves out a column that another
+    /// row has sets it to `NULL` (or its default, with
+    /// [`Builder::default_to_null`]), also in an existing row it updates.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .upsert(&json!([{ "username": "soedirgo", "status": "online" }]));
+    /// ```
+    pub fn upsert<T>(self, body: &T) -> Builder<Upsert>
+    where
+        T: Serialize + ?Sized,
+    {
+        let core = self.core.with_method(Method::POST).json_body(body);
+        Builder::new(core.with_columns(), Upsert::default())
+    }
+
+    /// Performs an upsert of the `body`, a JSON string, into the table. See
+    /// [`QueryBuilder::upsert`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .upsert_raw(r#"[{ "username": "soedirgo", "status": "online" },
+    ///                     { "username": "jose", "status": "offline" }]"#);
+    /// ```
+    pub fn upsert_raw<T>(self, body: T) -> Builder<Upsert>
+    where
+        T: Into<String>,
+    {
+        let core = self.core.with_method(Method::POST).raw_body(body);
+        Builder::new(core.with_columns(), Upsert::default())
+    }
+
+    /// Performs an UPDATE using a serializable `body` on the table.
+    ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    /// use serde_json::json;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .update(&json!({ "status": "offline" }))
+    ///     .eq("username", "soedirgo");
+    /// ```
+    pub fn update<T>(self, body: &T) -> Builder<Update>
+    where
+        T: Serialize + ?Sized,
+    {
+        let core = self.core.with_method(Method::PATCH).json_body(body);
+        Builder::new(core, Update)
+    }
+
+    /// Performs an UPDATE using the `body`, a JSON string, on the table.
+    ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .update_raw(r#"{ "status": "offline" }"#)
+    ///     .eq("username", "soedirgo");
+    /// ```
+    pub fn update_raw<T>(self, body: T) -> Builder<Update>
+    where
+        T: Into<String>,
+    {
+        let core = self.core.with_method(Method::PATCH).raw_body(body);
+        Builder::new(core, Update)
+    }
+
+    /// Performs a DELETE on the table.
+    ///
+    /// It returns no rows. To get the written rows, add [`Builder::select`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use postgrest::Postgrest;
+    ///
+    /// let client = Postgrest::new("https://your.postgrest.endpoint");
+    /// let query = client
+    ///     .from("users")
+    ///     .delete()
+    ///     .eq("username", "soedirgo");
+    /// ```
+    pub fn delete(self) -> Builder<Delete> {
+        Builder::new(self.core.with_method(Method::DELETE), Delete)
     }
 }
 
@@ -2088,7 +2249,7 @@ mod tests {
     fn only_accept_json() {
         let builder = table_builder();
         assert_eq!(
-            builder.headers.map.get("Accept").unwrap(),
+            builder.core.headers.map.get("Accept").unwrap(),
             HeaderValue::from_static("application/json")
         );
     }
@@ -2097,7 +2258,7 @@ mod tests {
     fn auth_with_token() {
         let builder = table_builder().auth("$Up3rS3crET");
         assert_eq!(
-            builder.headers.map.get("Authorization").unwrap(),
+            builder.core.headers.map.get("Authorization").unwrap(),
             HeaderValue::from_static("Bearer $Up3rS3crET")
         );
     }
@@ -2147,12 +2308,13 @@ mod tests {
     fn invalid_schema_is_a_build_error() {
         let builder = crate::Postgrest::new(BASE_URL)
             .schema("bad\nschema")
-            .from("table");
+            .from("table")
+            .select("*");
         assert!(builder.build().unwrap().build().unwrap_err().is_builder());
     }
 
     /// The headers of the request that `builder` builds.
-    fn sent_headers(builder: Builder) -> HeaderMap {
+    fn sent_headers<Op: Operation, F: Format>(builder: Builder<Op, F>) -> HeaderMap {
         builder.build().unwrap().build().unwrap().headers().clone()
     }
 
@@ -2162,6 +2324,7 @@ mod tests {
             crate::Postgrest::new(BASE_URL)
                 .insert_header("apikey", "key")
                 .from("table")
+                .select("*")
                 .auth("token"),
         );
         assert!(headers["apikey"].is_sensitive());
@@ -2173,7 +2336,8 @@ mod tests {
         let headers = sent_headers(
             crate::Postgrest::new(BASE_URL)
                 .schema("private")
-                .from("table"),
+                .from("table")
+                .select("*"),
         );
         assert!(!headers["accept-profile"].is_sensitive());
     }
@@ -2273,9 +2437,10 @@ mod tests {
     #[test]
     fn select_assert_query() {
         let builder = table_builder().select("some_table");
-        assert_eq!(builder.method, Method::GET);
+        assert_eq!(builder.core.method, Method::GET);
         assert!(
             builder
+                .core
                 .queries
                 .contains(&("select".to_string(), "some_table".to_string()))
         );
@@ -2304,8 +2469,9 @@ mod tests {
         }
     }
 
-    fn query_values<'a>(builder: &'a Builder, key: &str) -> Vec<&'a str> {
+    fn query_values<'a, Op, F>(builder: &'a Builder<Op, F>, key: &str) -> Vec<&'a str> {
         builder
+            .core
             .queries
             .iter()
             .filter(|(k, _)| k == key)
@@ -2405,7 +2571,7 @@ mod tests {
         }
     }
 
-    fn sent_accept(builder: Builder) -> String {
+    fn sent_accept<Op: Operation, F: Format>(builder: Builder<Op, F>) -> String {
         let request = builder.build().unwrap().build().unwrap();
         request.headers()["accept"].to_str().unwrap().to_owned()
     }
@@ -2416,38 +2582,37 @@ mod tests {
             sent_accept(table_builder().single().maybe_single()),
             "application/json"
         );
-        assert_eq!(
-            sent_accept(table_builder().maybe_single().delete()),
-            OBJECT_JSON
-        );
+        assert_eq!(sent_accept(table().delete().maybe_single()), OBJECT_JSON);
     }
 
     #[test]
     fn a_later_format_replaces_maybe_single() {
-        assert!(!table_builder().maybe_single().single().maybe_single);
-        assert!(!table_builder().maybe_single().csv().maybe_single);
+        assert!(!table_builder().maybe_single().single().core.maybe_single);
+        assert!(!table_builder().maybe_single().csv().core.maybe_single);
     }
 
     #[test]
     fn maybe_single_reads_at_most_two_rows() {
-        let limit = |builder| sent_query(builder, "limit");
+        fn limit<Op: Operation>(builder: Builder<Op>) -> Vec<String> {
+            sent_query(builder, "limit")
+        }
         assert_eq!(limit(table_builder().maybe_single()), ["2"]);
         assert_eq!(limit(table_builder().maybe_single().limit(5)), ["5"]);
-        assert!(limit(table_builder().maybe_single().delete()).is_empty());
+        assert!(limit(table().delete().maybe_single()).is_empty());
     }
 
     #[test]
     fn single_assert_accept_header() {
         let builder = table_builder().single();
         assert_eq!(
-            builder.headers.map.get("Accept").unwrap(),
+            builder.core.headers.map.get("Accept").unwrap(),
             HeaderValue::from_static(OBJECT_JSON)
         );
     }
 
     /// The values of the `key` query param of the request that `builder`
     /// sends.
-    fn sent_query(builder: Builder, key: &str) -> Vec<String> {
+    fn sent_query<Op: Operation, F: Format>(builder: Builder<Op, F>, key: &str) -> Vec<String> {
         let request = builder.build().unwrap().build().unwrap();
         request
             .url()
@@ -2458,7 +2623,7 @@ mod tests {
     }
 
     /// The `Prefer` header of the request that `builder` sends.
-    fn sent_prefer(builder: Builder) -> Option<String> {
+    fn sent_prefer<Op: Operation, F: Format>(builder: Builder<Op, F>) -> Option<String> {
         let request = builder.build().unwrap().build().unwrap();
         request
             .headers()
@@ -2466,8 +2631,12 @@ mod tests {
             .map(|v| v.to_str().unwrap().to_owned())
     }
 
-    fn table_builder() -> Builder {
+    fn table() -> QueryBuilder {
         crate::Postgrest::new(BASE_URL).from("table")
+    }
+
+    fn table_builder() -> Builder<Select> {
+        table().select("*")
     }
 
     #[test]
@@ -2475,17 +2644,7 @@ mod tests {
         let client = crate::Postgrest::new(BASE_URL)
             .schema("private")
             .insert_header("apikey", "key");
-        let builders = [
-            client
-                .from("users")
-                .select("id")
-                .eq("name", "a b")
-                .auth("token"),
-            client.from("users").insert_raw(r#"{"id":1}"#).exact_count(),
-            client.from("users").select("*").maybe_single().head(),
-            client.rpc_raw("add", r#"{"a":1,"b":[2,3]}"#).get(),
-        ];
-        for builder in builders {
+        fn check<Op: Operation>(builder: Builder<Op>) {
             let expected = builder.clone().build().unwrap().build().unwrap();
             let (request, _) = builder.into_http().unwrap();
             assert_eq!(request.method(), expected.method());
@@ -2497,6 +2656,16 @@ mod tests {
                 .unwrap_or_default();
             assert_eq!(request.body().as_slice(), body);
         }
+        check(
+            client
+                .from("users")
+                .select("id")
+                .eq("name", "a b")
+                .auth("token"),
+        );
+        check(client.from("users").insert_raw(r#"{"id":1}"#).exact_count());
+        check(client.from("users").select("*").maybe_single().head());
+        check(client.rpc_raw("add", r#"{"a":1,"b":[2,3]}"#).get());
     }
 
     #[test]
@@ -2517,18 +2686,20 @@ mod tests {
 
     #[test]
     fn into_http_decoder_follows_the_request() {
-        let decoder = |builder: Builder| format!("{:?}", builder.into_http().unwrap().1);
+        fn decoder<Op: Operation>(builder: Builder<Op>) -> String {
+            format!("{:?}", builder.into_http().unwrap().1)
+        }
         let expected = |maybe_single, is_read| format!("{:?}", Decoder::new(maybe_single, is_read));
         assert_eq!(
             decoder(table_builder().maybe_single()),
             expected(true, true)
         );
         assert_eq!(
-            decoder(table_builder().maybe_single().delete()),
+            decoder(table().delete().maybe_single()),
             expected(true, false)
         );
         assert_eq!(decoder(table_builder()), expected(false, true));
-        assert_eq!(decoder(table_builder().delete()), expected(false, false));
+        assert_eq!(decoder(table().delete()), expected(false, false));
         // A function call is counted on the client, also as a `POST`.
         let call = crate::Postgrest::new(BASE_URL).rpc_raw("f", "{}");
         assert_eq!(decoder(call.maybe_single()), expected(true, true));
@@ -2541,7 +2712,7 @@ mod tests {
             "tx=rollback"
         );
         assert_eq!(
-            sent_prefer(table_builder().insert_raw("{}").select("*").dry_run()).unwrap(),
+            sent_prefer(table().insert_raw("{}").select("*").dry_run()).unwrap(),
             "return=representation,tx=rollback"
         );
         let call = crate::Postgrest::new(BASE_URL).rpc_raw("f", "{}").dry_run();
@@ -2551,7 +2722,7 @@ mod tests {
     #[test]
     fn into_http_decoder_checks_the_rollback_of_a_dry_run() {
         let unconfirmed = http::Response::new("[]");
-        let decode = |builder: Builder| {
+        let decode = |builder: Builder<Select>| {
             let (_, decoder) = builder.into_http().unwrap();
             decoder.decode::<serde_json::Value, _>(&unconfirmed)
         };
@@ -2574,7 +2745,7 @@ mod tests {
             ARRAY
         );
         // A `maybe_single` write asks for one object.
-        let write = table_builder().delete().maybe_single().strip_nulls();
+        let write = table().delete().maybe_single().strip_nulls();
         assert_eq!(sent_accept(write), OBJECT);
         // Other formats have no nulls to strip.
         assert_eq!(sent_accept(table_builder().strip_nulls().csv()), "text/csv");
@@ -2583,7 +2754,7 @@ mod tests {
     #[test]
     fn upsert_assert_prefer_header() {
         assert_eq!(
-            sent_prefer(table_builder().upsert_raw("ignored")).unwrap(),
+            sent_prefer(table().upsert_raw("ignored")).unwrap(),
             "resolution=merge-duplicates"
         );
     }
@@ -2594,61 +2765,43 @@ mod tests {
     }
 
     #[test]
-    fn count_keeps_write_prefer_parts_in_any_order() {
-        type Step = fn(Builder) -> Builder;
-        let writes: [(Step, &str); 4] = [
-            (|b| b.insert_raw("{}"), ""),
-            (|b| b.upsert_raw("{}"), "resolution=merge-duplicates,"),
-            (|b| b.update_raw("{}"), ""),
-            (Builder::delete, ""),
-        ];
-        let counts: [(Step, &str); 3] = [
-            (Builder::exact_count, "count=exact"),
-            (Builder::planned_count, "count=planned"),
-            (Builder::estimated_count, "count=estimated"),
-        ];
-
-        for (write, write_parts) in writes {
+    fn count_keeps_write_prefer_parts() {
+        fn counts<Op: Operation>(write: fn() -> Builder<Op>, write_parts: &str) {
+            let counts: [(fn(Builder<Op>) -> Builder<Op>, &str); 3] = [
+                (Builder::exact_count, "count=exact"),
+                (Builder::planned_count, "count=planned"),
+                (Builder::estimated_count, "count=estimated"),
+            ];
             for (count, count_part) in counts {
                 let expected = format!("{write_parts}{count_part}");
-                let write_then_count = sent_prefer(count(write(table_builder())));
-                let count_then_write = sent_prefer(write(count(table_builder())));
-                assert_eq!(write_then_count.as_deref(), Some(&*expected));
-                assert_eq!(count_then_write.as_deref(), Some(&*expected));
+                let prefer = sent_prefer(count(write()));
+                assert_eq!(prefer.as_deref(), Some(&*expected));
             }
         }
+        counts(|| table().insert_raw("{}"), "");
+        counts(|| table().upsert_raw("{}"), "resolution=merge-duplicates,");
+        counts(|| table().update_raw("{}"), "");
+        counts(|| table().delete(), "");
     }
 
     #[test]
-    fn write_options_apply_before_or_after_the_write() {
-        type Step = fn(Builder) -> Builder;
-        let options: Step = |b| {
-            b.ignore_duplicates()
-                .default_to_null(false)
-                .returning(Returning::Minimal)
-        };
-        let upsert: Step = |b| b.upsert_raw(r#"[{"a": 1}, {"b": 2}]"#);
+    fn upsert_options_join_in_one_prefer() {
+        let upsert = table()
+            .upsert_raw(r#"[{"a": 1}, {"b": 2}]"#)
+            .ignore_duplicates()
+            .default_to_null(false)
+            .returning(Returning::Minimal);
         let expected = "return=minimal,resolution=ignore-duplicates,missing=default";
-        assert_eq!(
-            sent_prefer(options(upsert(table_builder()))).unwrap(),
-            expected
-        );
-        assert_eq!(
-            sent_prefer(upsert(options(table_builder()))).unwrap(),
-            expected
-        );
+        assert_eq!(sent_prefer(upsert).unwrap(), expected);
     }
 
     #[test]
-    fn max_affected_sends_strict_handling_on_writes_only() {
-        let delete = table_builder().max_affected(3).delete();
+    fn max_affected_sends_strict_handling() {
+        let delete = table().delete().max_affected(3);
         assert_eq!(
             sent_prefer(delete).unwrap(),
             "handling=strict,max-affected=3"
         );
-        assert_eq!(sent_prefer(table_builder().max_affected(3)), None);
-        let insert = table_builder().insert_raw("{}").max_affected(3);
-        assert_eq!(sent_prefer(insert), None);
     }
 
     #[test]
@@ -2659,17 +2812,17 @@ mod tests {
             (Returning::HeadersOnly, "return=headers-only"),
         ];
         for (returning, expected) in cases {
-            let builder = table_builder().delete().returning(returning);
+            let builder = table().delete().returning(returning);
             assert_eq!(sent_prefer(builder).unwrap(), expected);
         }
     }
 
     #[test]
     fn default_to_null_true_sends_no_missing_part() {
-        let builder = table_builder()
+        let builder = table()
+            .insert_raw("{}")
             .default_to_null(false)
-            .default_to_null(true)
-            .insert_raw("{}");
+            .default_to_null(true);
         assert_eq!(sent_prefer(builder), None);
     }
 
@@ -2677,73 +2830,28 @@ mod tests {
     fn array_inserts_send_every_column() {
         let rows = r#"[{"b": 1, "a": 2}, {"c": 3, "d.e": 4}]"#;
         let expected = [r#""a","b","c","d.e""#];
-        assert_eq!(
-            sent_query(table_builder().insert_raw(rows), "columns"),
-            expected
-        );
-        assert_eq!(
-            sent_query(table_builder().upsert_raw(rows), "columns"),
-            expected
-        );
+        assert_eq!(sent_query(table().insert_raw(rows), "columns"), expected);
+        assert_eq!(sent_query(table().upsert_raw(rows), "columns"), expected);
         for body in [r#"{"a": 1}"#, "[1]", "[]", "not json"] {
-            let builder = table_builder().insert_raw(body);
+            let builder = table().insert_raw(body);
             assert!(sent_query(builder, "columns").is_empty(), "{body}");
         }
     }
 
     #[test]
-    fn ignore_duplicates_is_kept_by_upsert_only() {
-        let ignore = "resolution=ignore-duplicates";
-        let upsert = |b: Builder| b.upsert_raw("{}");
-        assert_eq!(
-            sent_prefer(upsert(table_builder().ignore_duplicates())).unwrap(),
-            ignore
-        );
-        assert_eq!(
-            sent_prefer(upsert(table_builder()).ignore_duplicates()).unwrap(),
-            ignore
-        );
-        let insert_after = upsert(table_builder()).ignore_duplicates().insert_raw("{}");
-        assert_eq!(sent_prefer(insert_after), None);
-        let insert_before = table_builder().insert_raw("{}").ignore_duplicates();
-        assert_eq!(sent_prefer(insert_before), None);
-    }
-
-    #[test]
-    fn a_later_write_clears_the_columns() {
-        let rows = r#"[{"a": 1}]"#;
-        let update = table_builder().insert_raw(rows).update_raw(r#"{"b": 2}"#);
-        assert!(sent_query(update, "columns").is_empty());
-        let one_row = table_builder().insert_raw(rows).insert_raw(r#"{"b": 2}"#);
-        assert!(sent_query(one_row, "columns").is_empty());
-    }
-
-    #[test]
     fn reads_send_only_the_count_preference() {
-        let builder = table_builder()
-            .select("*")
-            .returning(Returning::Minimal)
-            .default_to_null(false)
-            .exact_count();
-        assert_eq!(sent_prefer(builder).unwrap(), "count=exact");
-    }
-
-    #[test]
-    fn later_write_clears_upsert_resolution() {
-        type Step = fn(Builder) -> Builder;
-        let writes: [Step; 3] = [
-            |b| b.insert_raw("{}"),
-            |b| b.update_raw("{}"),
-            Builder::delete,
-        ];
-        for write in writes {
-            assert_eq!(sent_prefer(write(table_builder().upsert_raw("{}"))), None);
-        }
+        // `get` turns the call into a read, which drops `max_affected`.
+        let call = crate::Postgrest::new(BASE_URL)
+            .rpc_raw("f", "{}")
+            .max_affected(1)
+            .exact_count()
+            .get();
+        assert_eq!(sent_prefer(call).unwrap(), "count=exact");
     }
 
     #[test]
     fn count_sends_no_range_header() {
-        type Step = fn(Builder) -> Builder;
+        type Step = fn(Builder<Select>) -> Builder<Select>;
         let counts: [Step; 3] = [
             Builder::exact_count,
             Builder::planned_count,
@@ -2771,10 +2879,57 @@ mod tests {
     }
 
     #[test]
+    fn csv_keeps_what_came_before() {
+        let builder = table_builder().eq("a", "1").csv().limit(1);
+        let request = builder.build().unwrap().build().unwrap();
+        let query: Vec<(String, String)> = request.url().query_pairs().into_owned().collect();
+        let query: Vec<(&str, &str)> = query.iter().map(|(k, v)| (&**k, &**v)).collect();
+        assert_eq!(query, [("select", "*"), ("a", "eq.1"), ("limit", "1")]);
+        assert_eq!(request.headers()["accept"], "text/csv");
+    }
+
+    #[test]
+    fn select_on_a_write_asks_for_rows() {
+        let rows = Some("return=representation");
+        assert_eq!(
+            sent_prefer(table().insert_raw("{}").select("a")).as_deref(),
+            rows
+        );
+        assert_eq!(
+            sent_prefer(table().upsert_raw("{}").select("a")).as_deref(),
+            Some("return=representation,resolution=merge-duplicates")
+        );
+        assert_eq!(
+            sent_prefer(table().update_raw("{}").select("a")).as_deref(),
+            rows
+        );
+        assert_eq!(sent_prefer(table().delete().select("a")).as_deref(), rows);
+        let call = crate::Postgrest::new(BASE_URL)
+            .rpc_raw("f", "{}")
+            .select("a");
+        assert_eq!(sent_prefer(call), None);
+    }
+
+    #[test]
+    fn ignore_duplicates_wins_in_any_order() {
+        let ignore = Some("resolution=ignore-duplicates");
+        let before = table()
+            .upsert_raw("{}")
+            .ignore_duplicates()
+            .on_conflict("a");
+        assert_eq!(sent_prefer(before).as_deref(), ignore);
+        let after = table()
+            .upsert_raw("{}")
+            .on_conflict("a")
+            .ignore_duplicates();
+        assert_eq!(sent_prefer(after).as_deref(), ignore);
+    }
+
+    #[test]
     fn rpc_posts_the_params() {
         let builder = crate::Postgrest::new(BASE_URL).rpc_raw("add", "{\"a\": 1, \"b\": 2}");
-        assert_eq!(builder.method, Method::POST);
-        assert_eq!(builder.body.unwrap().unwrap(), "{\"a\": 1, \"b\": 2}");
+        assert_eq!(builder.core.method, Method::POST);
+        assert_eq!(builder.core.body.unwrap().unwrap(), "{\"a\": 1, \"b\": 2}");
     }
 
     #[test]
@@ -2785,7 +2940,7 @@ mod tests {
             .gte("channel_id", "1")
             .select("*");
 
-        let queries = builder.queries;
+        let queries = builder.core.queries;
         assert_eq!(queries.len(), 4);
         assert!(queries.contains(&("username".into(), "eq.supabot".into())));
         assert!(queries.contains(&("message".into(), "neq.hello world".into())));
@@ -2797,14 +2952,14 @@ mod tests {
     #[test]
     fn csv_assert_accept_header() {
         let builder = table_builder().csv();
-        assert_eq!(builder.headers.map.get("Accept").unwrap(), "text/csv");
+        assert_eq!(builder.core.headers.map.get("Accept").unwrap(), "text/csv");
     }
 
     #[test]
     fn geojson_assert_accept_header() {
         let builder = table_builder().geojson();
         assert_eq!(
-            builder.headers.map.get("Accept").unwrap(),
+            builder.core.headers.map.get("Accept").unwrap(),
             "application/geo+json"
         );
     }
@@ -2813,7 +2968,7 @@ mod tests {
     fn explain_assert_accept_header() {
         let builder = table_builder().explain();
         assert_eq!(
-            builder.headers.map.get("Accept").unwrap(),
+            builder.core.headers.map.get("Accept").unwrap(),
             "application/vnd.pgrst.plan+json"
         );
     }
@@ -2830,7 +2985,7 @@ mod tests {
             for_media_type: Some("text/csv".into()),
         });
         assert_eq!(
-            builder.headers.map.get("Accept").unwrap(),
+            builder.core.headers.map.get("Accept").unwrap(),
             "application/vnd.pgrst.plan+text; for=\"text/csv\"; options=analyze|verbose|settings|buffers|wal"
         );
     }
@@ -2842,7 +2997,7 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(
-            builder.headers.map.get("Accept").unwrap(),
+            builder.core.headers.map.get("Accept").unwrap(),
             "application/vnd.pgrst.plan+json; for=\"text/csv\""
         );
     }
@@ -2852,11 +3007,13 @@ mod tests {
         let builder = table_builder().select("名前,住所").eq("名前", "日本語");
         assert!(
             builder
+                .core
                 .queries
                 .contains(&("select".into(), "名前,住所".into()))
         );
         assert!(
             builder
+                .core
                 .queries
                 .contains(&("名前".into(), "eq.日本語".into()))
         );
